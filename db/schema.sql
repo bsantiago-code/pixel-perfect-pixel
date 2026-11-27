@@ -27,6 +27,7 @@ SET SQL_MODE = 'STRICT_TRANS_TABLES,NO_ENGINE_SUBSTITUTION,ERROR_FOR_DIVISION_BY
 -- ───────────────────────────── 1. Limpieza ─────────────────────────────
 DROP VIEW IF EXISTS v_renglones_gasto;
 DROP VIEW IF EXISTS v_presupuestos;
+DROP VIEW IF EXISTS v_pagos_hotel;
 DROP PROCEDURE IF EXISTS sp_siguiente_folio;
 DROP PROCEDURE IF EXISTS sp_registrar_log;
 DROP PROCEDURE IF EXISTS sp_autorizar_solicitud;
@@ -39,7 +40,7 @@ DROP PROCEDURE IF EXISTS sp_reactivar_convenio;
 DROP PROCEDURE IF EXISTS sp_gasto_por_concepto;
 DROP PROCEDURE IF EXISTS sp_validar_presupuesto;
 
-DROP TABLE IF EXISTS presupuestos, compensaciones, logs, correos, revisiones_monto, convenios, factura_archivos, facturas,
+DROP TABLE IF EXISTS pagos_hotel, presupuestos, compensaciones, logs, correos, revisiones_monto, convenios, factura_archivos, facturas,
   comprobantes_gasto, notas, autorizaciones, destino_vales, destino_transportes, destino_hoteles,
   solicitud_destinos, solicitudes, sesiones, reset_codes, prealtas, usuarios, folio_contador,
   configuracion, estados_mx, origenes, hoteles, sociedades, departamentos, roles;
@@ -128,6 +129,8 @@ CREATE TABLE usuarios (
   activo    TINYINT(1)   NOT NULL DEFAULT 1,
   initials  VARCHAR(4)   NOT NULL DEFAULT '',
   departamento_id INT    NULL COMMENT 'Departamento cuyo presupuesto descuentan sus viajes',
+  banco     VARCHAR(80)  NULL COMMENT 'Banco para el depósito de viáticos/hotel',
+  clabe     VARCHAR(255) NULL COMMENT 'CLABE interbancaria CIFRADA (enc:v1:…, llave APP_SECRET); nunca en claro',
   PRIMARY KEY (id),
   UNIQUE KEY uq_usuarios_correo (correo),
   UNIQUE KEY uq_usuarios_rfc (rfc),
@@ -427,6 +430,34 @@ CREATE TABLE presupuestos (
   CONSTRAINT fk_presupuestos_depto FOREIGN KEY (departamento_id) REFERENCES departamentos (id) ON DELETE RESTRICT
 ) ENGINE=InnoDB;
 
+-- Pagos de hotel (Finanzas, permiso pagos_pendientes). El hotel se le DEPOSITA al usuario (ya no se paga con
+-- tarjeta corporativa). Un renglón por estancia pagada; deposito_id agrupa las estancias de una persona pagadas
+-- juntas. Folio, beneficiario y monto los pone trg_pagos_hotel_bi a partir de la estancia.
+CREATE TABLE pagos_hotel (
+  id            VARCHAR(40)   NOT NULL,
+  deposito_id   VARCHAR(40)   NOT NULL COMMENT 'Agrupa las estancias pagadas en un mismo depósito',
+  estancia_id   VARCHAR(40)   NOT NULL COMMENT 'destino_hoteles.id',
+  solicitud_id  VARCHAR(10)   NOT NULL COMMENT 'Folio de la solicitud (solicitudes.folio); lo pone el trigger',
+  user_id       VARCHAR(40)   NOT NULL COMMENT 'A quién se le depositó (el solicitante); lo pone el trigger',
+  noches        INT           NOT NULL DEFAULT 0 COMMENT 'Fotografía al pagar',
+  tarifa        DECIMAL(12,2) NOT NULL DEFAULT 0 COMMENT 'Tarifa por noche al pagar',
+  monto         DECIMAL(12,2) NOT NULL DEFAULT 0 COMMENT 'tarifa × noches; lo calcula el trigger',
+  corte         DATE          NOT NULL COMMENT 'Fecha del corte en que se pagó',
+  fecha_pago    DATE          NOT NULL,
+  referencia    VARCHAR(100)  NOT NULL COMMENT 'Referencia / folio del depósito bancario',
+  notas         VARCHAR(500)  NULL,
+  pagado_por    VARCHAR(40)   NOT NULL,
+  pagado_at     DATETIME(3)   NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_pagos_hotel_estancia (estancia_id),
+  KEY ix_pagos_hotel_deposito (deposito_id),
+  KEY ix_pagos_hotel_solicitud (solicitud_id),
+  KEY ix_pagos_hotel_fecha (fecha_pago),
+  CONSTRAINT fk_pagos_hotel_estancia  FOREIGN KEY (estancia_id)  REFERENCES destino_hoteles (id) ON DELETE RESTRICT,
+  CONSTRAINT fk_pagos_hotel_solicitud FOREIGN KEY (solicitud_id) REFERENCES solicitudes (folio) ON DELETE RESTRICT ON UPDATE CASCADE,
+  CONSTRAINT fk_pagos_hotel_usuario   FOREIGN KEY (user_id)      REFERENCES usuarios (id) ON DELETE RESTRICT
+) ENGINE=InnoDB COMMENT='Depósitos al usuario por su hospedaje (módulo Pagos pendientes, Finanzas)';
+
 CREATE TABLE correos (
   id          VARCHAR(40)  NOT NULL,
   fecha       DATETIME(3)  NOT NULL,
@@ -464,8 +495,8 @@ INSERT INTO roles (id, nombre, permisos) VALUES
   (1, 'usuario', '{"solicitar":true,"ver_propio":true,"comprobar":true,"ver_equipo":false,"ver_todo":false,"autorizar_lte5000":false,"autorizar_gt5000":false,"rechazar":false,"subir_comprobantes_viaje":false,"ver_reportes":false,"exportar_reportes":false,"gestionar_usuarios":false,"configurar_permisos":false,"configurar_montos":false}'),
   (2, 'jefe_inmediato', '{"solicitar":true,"ver_propio":true,"comprobar":false,"ver_equipo":true,"ver_todo":false,"autorizar_lte5000":true,"autorizar_gt5000":false,"rechazar":true,"subir_comprobantes_viaje":false,"ver_reportes":true,"exportar_reportes":false,"gestionar_usuarios":false,"configurar_permisos":false,"configurar_montos":false}'),
   (3, 'gestor_vuelos', '{"solicitar":false,"ver_propio":false,"comprobar":true,"ver_equipo":false,"ver_todo":true,"autorizar_lte5000":false,"autorizar_gt5000":false,"rechazar":false,"subir_comprobantes_viaje":true,"ver_reportes":false,"exportar_reportes":false,"gestionar_usuarios":false,"configurar_permisos":false,"configurar_montos":false}'),
-  (4, 'finanzas', '{"compensar_viaje":true,"solicitar":true,"ver_propio":true,"comprobar":false,"ver_equipo":false,"ver_todo":true,"autorizar_lte5000":false,"autorizar_gt5000":true,"rechazar":true,"subir_comprobantes_viaje":false,"ver_reportes":true,"exportar_reportes":true,"gestionar_usuarios":false,"configurar_permisos":false,"configurar_montos":false,"ver_gasto_por_concepto":true,"gestionar_presupuestos":true}'),
-  (5, 'administrador', '{"solicitar":true,"ver_propio":true,"comprobar":true,"ver_equipo":true,"ver_todo":true,"autorizar_lte5000":true,"autorizar_gt5000":true,"rechazar":true,"subir_comprobantes_viaje":true,"ver_reportes":true,"exportar_reportes":true,"gestionar_usuarios":true,"configurar_permisos":true,"configurar_montos":true,"ver_gasto_por_concepto":true,"gestionar_presupuestos":true}'),
+  (4, 'finanzas', '{"compensar_viaje":true,"solicitar":true,"ver_propio":true,"comprobar":false,"ver_equipo":false,"ver_todo":true,"autorizar_lte5000":false,"autorizar_gt5000":true,"rechazar":true,"subir_comprobantes_viaje":false,"ver_reportes":true,"exportar_reportes":true,"gestionar_usuarios":false,"configurar_permisos":false,"configurar_montos":false,"ver_gasto_por_concepto":true,"gestionar_presupuestos":true,"pagos_pendientes":true}'),
+  (5, 'administrador', '{"solicitar":true,"ver_propio":true,"comprobar":true,"ver_equipo":true,"ver_todo":true,"autorizar_lte5000":true,"autorizar_gt5000":true,"rechazar":true,"subir_comprobantes_viaje":true,"ver_reportes":true,"exportar_reportes":true,"gestionar_usuarios":true,"configurar_permisos":true,"configurar_montos":true,"ver_gasto_por_concepto":true,"gestionar_presupuestos":true,"pagos_pendientes":true}'),
   (6, 'compras_corporativas', '{"compensar_viaje":true,"validar_comprobacion":true,"revisar_monto_manual":true,"gestionar_convenios":true,"solicitar":true,"ver_propio":true,"comprobar":false,"ver_equipo":false,"ver_todo":true,"autorizar_lte5000":false,"autorizar_gt5000":true,"rechazar":true,"subir_comprobantes_viaje":false,"ver_reportes":true,"exportar_reportes":true,"gestionar_usuarios":false,"configurar_permisos":false,"configurar_montos":false,"ver_gasto_por_concepto":true}');
 
 -- departamentos (los de la columna "Depto o sucursal" de la hoja de pagos a hoteles)
@@ -592,6 +623,8 @@ INSERT INTO configuracion (clave, valor) VALUES
   ('bloquear_folio_monto_hotel', 'false'),
   -- Presupuestos por departamento: true = no se autoriza un folio que exceda el disponible de su bolsa.
   ('bloquear_autorizacion_sin_presupuesto', 'false'),
+  -- Pagos pendientes de hotel: solo los hospedajes desde esta fecha se le depositan al usuario (antes: tarjeta).
+  ('pagos_hotel_desde', JSON_QUOTE(DATE_FORMAT(CURDATE(), '%Y-%m-%d'))),
   -- Palabras que rechazan una factura al subirla (Configuración → Productos no permitidos en facturas).
   ('palabras_prohibidas_alcohol', '["cerveza","vino","tequila","mezcal","whisky","whiskey","ron","vodka","ginebra","brandy","coñac","cognac","licor","sidra","champagne","champaña","aguardiente","bacardi","destilado"]'),
   ('palabras_prohibidas_tabaco', '["cigarro","cigarrillo","cigarrillos","vape","vapeador","tabaco","puro","nicotina","habano"]'),
@@ -1165,6 +1198,26 @@ CREATE VIEW v_presupuestos AS
        GROUP BY p3.id
     ) pa ON pa.presupuesto_id = p.id;
 
+-- Cada estancia de hotel con su monto (tarifa por noche × noches) y su pago al usuario, si ya se hizo
+-- (módulo Pagos pendientes). Base de la hoja de pagos a hoteles (ver PROJECT_CONTEXT.md, sección 5b).
+CREATE VIEW v_pagos_hotel AS
+  SELECT h.id AS estancia_id, s.id AS solicitud_uid, s.folio, s.user_id, u.nombre AS usuario, u.correo,
+         s.empresa, so.sociedad_sap, dep.nombre AS departamento, s.estatus,
+         d.estado AS destino, COALESCE(ho.nombre, 'Sin hotel de catálogo') AS hotel, ho.ciudad,
+         h.tipo_habitacion, h.manual, h.fecha_inicio, h.fecha_fin,
+         DATEDIFF(h.fecha_fin, h.fecha_inicio) AS noches, h.monto AS tarifa,
+         ROUND(h.monto * DATEDIFF(h.fecha_fin, h.fecha_inicio), 2) AS monto,
+         p.id AS pago_id, p.deposito_id, p.corte, p.fecha_pago, p.referencia, p.notas AS pago_notas,
+         p.monto AS monto_pagado, p.pagado_por, p.pagado_at
+    FROM destino_hoteles h
+    JOIN solicitud_destinos d ON d.id = h.destino_id
+    JOIN solicitudes s        ON s.folio = d.solicitud_id
+    JOIN usuarios u           ON u.id = s.user_id
+    LEFT JOIN sociedades so   ON so.nombre = s.empresa
+    LEFT JOIN departamentos dep ON dep.id = s.departamento_id
+    LEFT JOIN hoteles ho      ON ho.id = h.hotel_id
+    LEFT JOIN pagos_hotel p   ON p.estancia_id = h.id;
+
 -- ───────────────────────────── 5. Procedimientos almacenados ─────────────────────────────
 DELIMITER $$
 
@@ -1355,6 +1408,12 @@ BEGIN
   SELECT folio INTO v_folio FROM solicitudes WHERE id = p_solicitud_id;
   IF v_folio IS NULL THEN
     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'La solicitud no existe.';
+  END IF;
+
+  -- Si el hotel ya se depositó, el folio no regresa a Pendiente (el usuario podría editarlo después).
+  IF EXISTS (SELECT 1 FROM pagos_hotel WHERE solicitud_id = v_folio) THEN
+    SIGNAL SQLSTATE '45000'
+      SET MESSAGE_TEXT = 'No se puede revertir: el hotel de este folio ya se le depositó al usuario (Pagos pendientes).';
   END IF;
 
   START TRANSACTION;
@@ -1839,6 +1898,62 @@ BEGIN
   CALL sp_registrar_log('presupuesto_baja', 'presupuesto', OLD.id, @ckl_usuario_id,
     JSON_OBJECT('departamento', (SELECT nombre FROM departamentos WHERE id = OLD.departamento_id),
                 'fecha_inicio', OLD.fecha_inicio, 'fecha_fin', OLD.fecha_fin, 'monto', OLD.monto));
+END$$
+
+-- Pagos de hotel: valida (folio autorizado, no pagado antes, monto > 0) y toma folio, beneficiario y monto de la
+-- estancia; la API no los manda. Alta y eliminación van a la bitácora del folio.
+CREATE TRIGGER trg_pagos_hotel_bi BEFORE INSERT ON pagos_hotel FOR EACH ROW
+BEGIN
+  DECLARE v_folio VARCHAR(10);
+  DECLARE v_user VARCHAR(40);
+  DECLARE v_estatus VARCHAR(20);
+  DECLARE v_tarifa DECIMAL(12,2);
+  DECLARE v_noches INT;
+
+  SELECT s.folio, s.user_id, s.estatus, h.monto, DATEDIFF(h.fecha_fin, h.fecha_inicio)
+    INTO v_folio, v_user, v_estatus, v_tarifa, v_noches
+    FROM destino_hoteles h
+    JOIN solicitud_destinos d ON d.id = h.destino_id
+    JOIN solicitudes s ON s.folio = d.solicitud_id
+   WHERE h.id = NEW.estancia_id;
+
+  IF v_folio IS NULL THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'La estancia de hotel ya no existe.';
+  END IF;
+  IF v_estatus <> 'Cerrado' THEN
+    SET @ckl_msg = CONCAT('El folio ', v_folio, ' no está autorizado: no se puede pagar su hotel.');
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = @ckl_msg;
+  END IF;
+  IF EXISTS (SELECT 1 FROM pagos_hotel WHERE estancia_id = NEW.estancia_id) THEN
+    SET @ckl_msg = CONCAT('El hotel del folio ', v_folio, ' ya se había pagado.');
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = @ckl_msg;
+  END IF;
+  IF v_tarifa * v_noches <= 0 THEN
+    SET @ckl_msg = CONCAT('El hotel del folio ', v_folio, ' no tiene monto a pagar.');
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = @ckl_msg;
+  END IF;
+
+  SET NEW.solicitud_id = v_folio,
+      NEW.user_id = v_user,
+      NEW.tarifa = v_tarifa,
+      NEW.noches = v_noches,
+      NEW.monto = ROUND(v_tarifa * v_noches, 2);
+END$$
+
+CREATE TRIGGER trg_pagos_hotel_ai AFTER INSERT ON pagos_hotel FOR EACH ROW
+BEGIN
+  CALL sp_registrar_log('pago_hotel_registrado', 'solicitud', NEW.solicitud_id, @ckl_usuario_id,
+    JSON_OBJECT('folio', NEW.solicitud_id, 'estancia_id', NEW.estancia_id, 'deposito_id', NEW.deposito_id,
+                'usuario', (SELECT nombre FROM usuarios WHERE id = NEW.user_id), 'monto', NEW.monto,
+                'corte', NEW.corte, 'fecha_pago', NEW.fecha_pago, 'referencia', NEW.referencia));
+END$$
+
+CREATE TRIGGER trg_pagos_hotel_ad AFTER DELETE ON pagos_hotel FOR EACH ROW
+BEGIN
+  CALL sp_registrar_log('pago_hotel_eliminado', 'solicitud', OLD.solicitud_id, @ckl_usuario_id,
+    JSON_OBJECT('folio', OLD.solicitud_id, 'estancia_id', OLD.estancia_id, 'deposito_id', OLD.deposito_id,
+                'usuario', (SELECT nombre FROM usuarios WHERE id = OLD.user_id), 'monto', OLD.monto,
+                'fecha_pago', OLD.fecha_pago, 'referencia', OLD.referencia));
 END$$
 
 DELIMITER ;

@@ -12,7 +12,9 @@ import type {
   Convenio,
   CorreoSimulado,
   Departamento,
+  DepositoHotel,
   Factura,
+  PagosPendientes,
   Hotel,
   LogEvento,
   Presupuesto,
@@ -59,6 +61,7 @@ export type Config = {
   revision_automatica_activo: boolean;
   bloquear_folio_monto_hotel: boolean;
   bloquear_autorizacion_sin_presupuesto: boolean;
+  pagos_hotel_desde: string; // yyyy-mm-dd: hospedajes desde esta fecha se pagan por depósito
   palabras_prohibidas_alcohol: string[];
   palabras_prohibidas_tabaco: string[];
   palabras_prohibidas_higiene: string[];
@@ -83,6 +86,7 @@ export const CONFIG_DEFAULTS: Config = {
   revision_automatica_activo: true,
   bloquear_folio_monto_hotel: false,
   bloquear_autorizacion_sin_presupuesto: false,
+  pagos_hotel_desde: "",
   palabras_prohibidas_alcohol: PALABRAS_DEFAULT.alcohol,
   palabras_prohibidas_tabaco: PALABRAS_DEFAULT.tabaco,
   palabras_prohibidas_higiene: PALABRAS_DEFAULT.higiene,
@@ -210,6 +214,36 @@ export const useFoliosPresupuesto = (id: string | null) =>
     queryKey: ["presupuesto-folios", id],
     queryFn: () => api.get<FolioPresupuesto[]>(`/presupuestos/${id}/folios`),
     enabled: !!id,
+  });
+
+// Pagos pendientes de hotel (Finanzas). `corte` = cualquier fecha de la semana del corte (yyyy-mm-dd);
+// sin ella, el corte de hoy.
+export const usePagosPendientes = (corte: string | null, enabled = true) =>
+  useQuery({
+    queryKey: ["pagos-pendientes", corte],
+    queryFn: () =>
+      api.get<PagosPendientes>(`/pagos-hotel/pendientes${corte ? `?corte=${corte}` : ""}`),
+    enabled,
+  });
+
+export const useHistorialPagos = (rango: { desde?: string; hasta?: string }, enabled = true) => {
+  const qs = new URLSearchParams();
+  if (rango.desde) qs.set("desde", rango.desde);
+  if (rango.hasta) qs.set("hasta", rango.hasta);
+  return useQuery({
+    queryKey: ["pagos-historial", rango],
+    queryFn: () => api.get<DepositoHotel[]>(`/pagos-hotel/historial?${qs}`),
+    enabled,
+  });
+};
+
+/** Banco y CLABE de un usuario (solo gestionar_usuarios; no viaja en GET /usuarios). */
+export type CuentaBancaria = { banco: string; clabe: string };
+export const useCuentaBancaria = (userId: string | null | undefined) =>
+  useQuery({
+    queryKey: ["cuenta-bancaria", userId],
+    queryFn: () => api.get<CuentaBancaria>(`/usuarios/${userId}/cuenta`),
+    enabled: !!userId,
   });
 
 export const useConvenios = (enabled = true) =>

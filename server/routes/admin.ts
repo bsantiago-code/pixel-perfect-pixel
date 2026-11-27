@@ -99,7 +99,8 @@ const CONFIG_KEYS = new Set([
   "dias_comprobacion_atrasada", "dias_autorizacion_pendiente", "dias_recordatorio_viaje",
   "notif_email_activo", "notif_email_destinatarios", "smtp_servidor", "smtp_puerto", "smtp_usuario",
   "smtp_password", "smtp_cifrado", "smtp_remitente", "notif_plataforma_activo", "revision_automatica_activo",
-  "bloquear_folio_monto_hotel", "bloquear_autorizacion_sin_presupuesto", ...Object.keys(LISTAS_KEYS),
+  "bloquear_folio_monto_hotel", "bloquear_autorizacion_sin_presupuesto", "pagos_hotel_desde",
+  ...Object.keys(LISTAS_KEYS),
 ]);
 
 adminRouter.put("/config", requirePerm("configurar_montos"), async (req, res) => {
@@ -110,6 +111,10 @@ adminRouter.put("/config", requirePerm("configurar_montos"), async (req, res) =>
     for (const [k, v] of Object.entries(body)) {
       if (!CONFIG_KEYS.has(k)) continue;
       if (k in LISTAS_KEYS && !Array.isArray(v)) throw bad("Las palabras prohibidas deben ser una lista de textos.");
+      if (k === "pagos_hotel_desde" && v === "") continue; // sin fecha = conservar la guardada
+      if (k === "pagos_hotel_desde" && !(typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v))) {
+        throw bad("Captura la fecha desde la que el hotel se paga por depósito.");
+      }
       if (k === "smtp_password") {
         if (typeof v !== "string") throw bad("La contraseña SMTP debe ser texto.");
         if (v === "") continue; // vacío = conservar la guardada
@@ -147,6 +152,13 @@ adminRouter.put("/config", requirePerm("configurar_montos"), async (req, res) =>
           antes: !!antes.bloquear_autorizacion_sin_presupuesto,
           despues: !!body.bloquear_autorizacion_sin_presupuesto,
         }),
+      ]);
+    }
+    // Cambia qué hoteles entran a Pagos pendientes: queda en bitácora.
+    if ("pagos_hotel_desde" in body && antes.pagos_hotel_desde !== body.pagos_hotel_desde) {
+      await c.query("CALL sp_registrar_log(?, ?, ?, ?, ?)", [
+        "config_pagos_hotel_desde", "config", "pagos_hotel_desde", auth.user.id,
+        JSON.stringify({ antes: antes.pagos_hotel_desde ?? null, despues: body.pagos_hotel_desde }),
       ]);
     }
   }, auth.user.id);

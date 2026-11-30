@@ -23,6 +23,7 @@ import {
   useComprobantes,
   useFacturas,
   useCompensaciones,
+  useResumenCompensacion,
   useSolicitudes,
   useUsuarios,
 } from "@/lib/queries";
@@ -148,6 +149,18 @@ function Comprobacion() {
   const compensacion = lista(compensacionesData).find((c) => c.solicitud_id === sel?.folio);
   const compensado = !!compensacion;
   const [compensando, setCompensando] = useState(false);
+  // Saldo a favor del empleado = lo facturado por encima de lo solicitado (gasto excedente). Lo calcula el
+  // servidor con la misma regla que "Compensar viaje"; aquí solo se suman los conceptos visibles en la tabla
+  // (el gestor de vuelos solo ve Avión). Ya compensado, se muestra la cifra que quedó registrada.
+  const { data: resumenData } = useResumenCompensacion(sid || null);
+  const saldoAFavor = useMemo(() => {
+    if (compensacion) return compensacion.monto_excedente;
+    const visibles = new Set(rows.map((r) => r.concepto));
+    const total = (resumenData?.resumen.conceptos ?? [])
+      .filter((c) => visibles.has(c.concepto))
+      .reduce((a, c) => a + c.excedente, 0);
+    return Math.round(total * 100) / 100;
+  }, [compensacion, resumenData, rows]);
 
   const addLog = (line: string) =>
     setLog((l) => [`${new Date().toTimeString().slice(0, 8)} ${line}`, ...l].slice(0, 50));
@@ -156,11 +169,15 @@ function Comprobacion() {
   const urlRenglon = (r: { solicitud_id: string; concepto: string }) =>
     `/comprobacion/renglones/${encodeURIComponent(r.solicitud_id)}/${encodeURIComponent(r.concepto)}`;
 
-  const subirMut = useApiMutation((v: { r: ComprobanteGasto; fd: FormData }) =>
-    api.post<{ renglon: unknown; uuid: string; total: number; excedente: number }>(
-      `${urlRenglon(v.r)}/facturas`,
-      v.fd,
-    ),
+  // El diálogo se cierra en cuanto el servidor guarda; la tabla y las facturas se recargan después.
+  // (Si se intenta subir otra vez el mismo archivo antes de que llegue la recarga, el servidor lo rechaza.)
+  const subirMut = useApiMutation(
+    (v: { r: ComprobanteGasto; fd: FormData }) =>
+      api.post<{ renglon: unknown; uuid: string; total: number; excedente: number }>(
+        `${urlRenglon(v.r)}/facturas`,
+        v.fd,
+      ),
+    { recargarEnSegundoPlano: true },
   );
   const [adjuntando, setAdjuntando] = useState<ComprobanteGasto | null>(null);
 
@@ -284,6 +301,43 @@ function Comprobacion() {
   // Un renglón solo se puede validar cuando ya está comprobado por completo.
   const validable = (r: ComprobanteGasto) =>
     !compensado && r.monto_solicitado > 0 && r.status_renglon === "comprobado";
+
+  // Qué pasa con el saldo a favor: lo decide Finanzas/Compras (permiso compensar_viaje) al compensar el viaje,
+  // que solo se habilita con el folio comprobado al 100 % y validado por Compras.
+  const puedeDecidirSaldo =
+    !compensado && hasPerm("compensar_viaje") && comprobado && validacion.completa;
+  const estadoSaldo = () => {
+    if (compensacion) {
+      const texto =
+        compensacion.decision === "reembolsar"
+          ? `Se reembolsa ${fmtMoney(compensacion.monto_reembolso)}`
+          : compensacion.decision === "no_reembolsar"
+            ? "No se reembolsa"
+            : "Sin saldo a favor";
+      const verde = compensacion.decision === "reembolsar";
+      return (
+        <span
+          className="ckl-badge"
+          style={{ background: verde ? "#D8F3DC" : "#F1F5F9", color: verde ? "#2D6A4F" : "#475569" }}
+        >
+          {texto}
+        </span>
+      );
+    }
+    if (saldoAFavor <= 0) return null;
+    return (
+      <span className="inline-flex flex-wrap items-center gap-2">
+        <span className="ckl-badge" style={{ background: "#FEF3C7", color: "#B45309" }}>
+          Pendiente de decisión de Finanzas
+        </span>
+        {puedeDecidirSaldo && (
+          <button onClick={() => setCompensando(true)} className="ckl-btn-outline text-xs">
+            <Scale size={12} /> Decidir
+          </button>
+        )}
+      </span>
+    );
+  };
 
   const celdaValidado = (r: ComprobanteGasto) => {
     if (validador && validable(r)) {
@@ -499,6 +553,15 @@ function Comprobacion() {
               {fmtMoney(totComp)} / {fmtMoney(totSol)}
             </span>
           </li>
+          <li className="space-y-2 bg-secondary p-3 text-sm">
+            <div className="flex justify-between font-semibold">
+              <span title="Gasto comprobado por encima de lo solicitado">Saldo a favor</span>
+              <span style={{ color: saldoAFavor > 0 ? "#2D6A4F" : undefined }}>
+                {fmtMoney(saldoAFavor)}
+              </span>
+            </div>
+            {estadoSaldo()}
+          </li>
         </ul>
 
         <div className="hidden overflow-x-auto md:block">
@@ -545,6 +608,21 @@ function Comprobacion() {
                 <td></td>
                 <td></td>
                 {!soloValidador && <td></td>}
+              </tr>
+              <tr className="bg-secondary font-semibold">
+                <td className="p-3" title="Gasto comprobado por encima de lo solicitado">
+                  Saldo a favor
+                </td>
+                <td></td>
+                <td
+                  className="p-3 text-right"
+                  style={{ color: saldoAFavor > 0 ? "#2D6A4F" : undefined }}
+                >
+                  {fmtMoney(saldoAFavor)}
+                </td>
+                <td className="p-3" colSpan={soloValidador ? 4 : 5}>
+                  {estadoSaldo()}
+                </td>
               </tr>
             </tbody>
           </table>

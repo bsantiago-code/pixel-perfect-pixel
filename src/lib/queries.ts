@@ -288,16 +288,25 @@ export const lista = <T,>(data: T[] | undefined): T[] => data ?? (VACIO as T[]);
 /**
  * Mutación genérica: al terminar invalida TODAS las consultas (los datos son pocos y así ninguna
  * pantalla queda desactualizada) y muestra el error de la API en el diálogo estándar.
+ *
+ * `recargarEnSegundoPlano`: la mutación se da por terminada en cuanto el servidor confirma, sin esperar
+ * a que se recarguen todas las consultas (p. ej. el diálogo de subir comprobante se cierra de inmediato
+ * y la tabla se actualiza un instante después). Por omisión se espera la recarga, como siempre.
  */
 export function useApiMutation<TVars = void, TRes = unknown>(
   fn: (vars: TVars) => Promise<TRes>,
-  opts: { onSuccess?: (res: TRes, vars: TVars) => void; silencioso?: boolean } = {},
+  opts: {
+    onSuccess?: (res: TRes, vars: TVars) => void;
+    silencioso?: boolean;
+    recargarEnSegundoPlano?: boolean;
+  } = {},
 ) {
   const qc = useQueryClient();
   return useMutation<TRes, Error, TVars>({
     mutationFn: fn,
     onSuccess: async (res, vars) => {
-      await qc.invalidateQueries();
+      const recarga = qc.invalidateQueries();
+      if (!opts.recargarEnSegundoPlano) await recarga;
       opts.onSuccess?.(res, vars);
     },
     onError: (e) => {

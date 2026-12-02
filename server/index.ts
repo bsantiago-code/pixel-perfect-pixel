@@ -12,6 +12,7 @@ import { comprasRouter } from "./routes/compras.ts";
 import { documentosRouter } from "./routes/documentos.ts";
 import { compensacionesRouter } from "./routes/compensaciones.ts";
 import { pagosRouter } from "./routes/pagos.ts";
+import { preregistrosRouter } from "./routes/preregistros.ts";
 import { presupuestosRouter } from "./routes/presupuestos.ts";
 import { solicitudesRouter } from "./routes/solicitudes.ts";
 import { cifrarSecretosPendientes, exigirLlave } from "./seguridad.ts";
@@ -35,6 +36,7 @@ app.use("/api", comprobacionRouter);
 app.use("/api", comprasRouter);
 app.use("/api", documentosRouter);
 app.use("/api", compensacionesRouter);
+app.use("/api", preregistrosRouter);
 app.use("/api", presupuestosRouter);
 app.use("/api", pagosRouter);
 

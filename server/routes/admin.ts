@@ -8,7 +8,9 @@ import {
 } from "../../src/lib/palabras-prohibidas.ts";
 import { hashPassword, me, requireAuth, requirePerm, toAuthUser } from "../auth.ts";
 import { exec, newId, one, rows, tx } from "../db.ts";
+import { correosInvalidos, esCorreo, listaCorreos, minutosDeHora } from "../../src/lib/alertas.ts";
 import { CLAVES_CUENTAS } from "../../src/lib/sap.ts";
+import { ejecutarTesoreria } from "../services/alertas.ts";
 import { bad, forbidden, HttpError, notFound } from "../http.ts";
 import { esAlcanceEquipo, scopeUsuariosEquipo } from "../scope.ts";
 import { cifrarSecreto } from "../secretos.ts";
@@ -113,6 +115,54 @@ function normalizarCuentasSap(v: unknown): Record<string, string> {
   return out;
 }
 
+/**
+ * Alertas por correo del flujo de viáticos (Configuración → Alertas del flujo de viáticos). Devuelve el valor ya
+ * validado y normalizado (listas de correos "a, b", hora "HH:MM", URL sin "/" final) o lanza un 400 en español.
+ */
+const ALERTAS_KEYS = {
+  alertas_viaticos_activo: "interruptor",
+  alertas_buzon_pruebas: "correo",
+  alertas_finanzas_destinatarios: "lista",
+  alertas_tesoreria_destinatarios: "lista",
+  alertas_comprobacion_responsable: "lista",
+  alertas_tesoreria_dia: "dia",
+  alertas_tesoreria_hora: "hora",
+  portal_url: "url",
+} as const;
+
+function normalizarAlerta(k: keyof typeof ALERTAS_KEYS, v: unknown): unknown {
+  switch (ALERTAS_KEYS[k]) {
+    case "interruptor":
+      if (typeof v !== "boolean") throw bad("El interruptor de alertas debe ser sí o no.");
+      return v;
+    case "correo": {
+      const t = String(v ?? "").trim().toLowerCase();
+      if (t && !esCorreo(t)) throw bad(`El buzón de pruebas "${t}" no es un correo válido.`);
+      return t;
+    }
+    case "lista": {
+      const malos = correosInvalidos(v);
+      if (malos.length) throw bad(`Correo(s) no válido(s): ${malos.join(", ")}.`);
+      return listaCorreos(v).join(", ");
+    }
+    case "dia": {
+      const n = Number(v);
+      if (!Number.isInteger(n) || n < 0 || n > 6) throw bad("El día de la alerta de Tesorería debe ser de domingo (0) a sábado (6).");
+      return n;
+    }
+    case "hora": {
+      const m = minutosDeHora(String(v ?? ""));
+      if (m === null) throw bad("La hora de la alerta de Tesorería debe tener el formato hh:mm (por ejemplo 17:00).");
+      return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+    }
+    case "url": {
+      const t = String(v ?? "").trim().replace(/\/+$/, "");
+      if (t && !/^https?:\/\/[^\s]+$/i.test(t)) throw bad("La dirección del portal debe empezar con http:// o https://.");
+      return t;
+    }
+  }
+}
+
 const CONFIG_KEYS = new Set([
   "monto_comida_diario", "umbral_finanzas", "dia_deposito", "email_compras",
   "dias_comprobacion_atrasada", "dias_autorizacion_pendiente", "dias_recordatorio_viaje",
@@ -120,6 +170,7 @@ const CONFIG_KEYS = new Set([
   "smtp_password", "smtp_cifrado", "smtp_remitente", "notif_plataforma_activo", "revision_automatica_activo",
   "bloquear_folio_monto_hotel", "bloquear_autorizacion_sin_presupuesto", "sat_validacion_activa",
   "sap_contabilizacion_activa", "sap_modo", "sap_cuentas", "pagos_hotel_desde",
+  ...Object.keys(ALERTAS_KEYS),
   ...Object.keys(LISTAS_KEYS),
 ]);
 
@@ -139,6 +190,14 @@ adminRouter.put("/config", requirePerm("configurar_montos"), async (req, res) =>
         if (typeof v !== "string") throw bad("La contraseña SMTP debe ser texto.");
         if (v === "") continue; // vacío = conservar la guardada
       }
+      if (k in ALERTAS_KEYS) {
+        await exec(
+          "INSERT INTO configuracion (clave, valor) VALUES (?, CAST(? AS JSON)) ON DUPLICATE KEY UPDATE valor = VALUES(valor)",
+          [k, JSON.stringify(normalizarAlerta(k as keyof typeof ALERTAS_KEYS, v))],
+          c,
+        );
+        continue;
+      }
       if (k === "sap_contabilizacion_activa" && typeof v !== "boolean") throw bad("El interruptor de contabilización debe ser sí o no.");
       if (k === "sap_modo" && v !== "simulado" && v !== "real") throw bad("El modo de SAP debe ser simulado o real.");
       const valor =
@@ -156,6 +215,15 @@ adminRouter.put("/config", requirePerm("configurar_montos"), async (req, res) =>
         [k, JSON.stringify(valor)],
         c,
       );
+    }
+    // Bitácora de las alertas del flujo (interruptor y buzón de pruebas): quién las encendió/apagó y cuándo.
+    for (const k of ["alertas_viaticos_activo", "alertas_buzon_pruebas"] as const) {
+      if (k in body && JSON.stringify(antes[k] ?? null) !== JSON.stringify(normalizarAlerta(k, body[k]))) {
+        await c.query("CALL sp_registrar_log(?, ?, ?, ?, ?)", [
+          "config_alertas", "config", k, auth.user.id,
+          JSON.stringify({ antes: antes[k] ?? null, despues: normalizarAlerta(k, body[k]) }),
+        ]);
+      }
     }
     for (const k of ["sap_contabilizacion_activa", "sap_modo", "sap_cuentas"] as const) {
       if (k in body && JSON.stringify(antes[k] ?? null) !== JSON.stringify(k === "sap_cuentas" ? normalizarCuentasSap(body[k]) : body[k])) {
@@ -195,6 +263,19 @@ adminRouter.put("/config", requirePerm("configurar_montos"), async (req, res) =>
     }
   }, auth.user.id);
   res.json(await configPublica());
+});
+
+// Manda ahora mismo la alerta semanal de Tesorería (prueba): respeta el interruptor de alertas y el buzón de pruebas.
+adminRouter.post("/alertas/tesoreria/probar", requirePerm("configurar_montos"), async (_req, res) => {
+  const r = await ejecutarTesoreria({ forzar: true });
+  if (!r || r.estado === "sin_destinatarios") throw bad("No hay destinatarios válidos de Tesorería configurados.");
+  res.json({
+    estado: r.estado,
+    para: r.para,
+    redirigido: r.redirigido,
+    personas: r.resumen?.personas ?? 0,
+    total: r.resumen?.total ?? 0,
+  });
 });
 
 // Envía un correo de prueba con los valores del formulario (no hace falta guardar antes); si la contraseña

@@ -40,7 +40,7 @@ DROP PROCEDURE IF EXISTS sp_reactivar_convenio;
 DROP PROCEDURE IF EXISTS sp_gasto_por_concepto;
 DROP PROCEDURE IF EXISTS sp_validar_presupuesto;
 
-DROP TABLE IF EXISTS documentos, pagos_hotel, contabilizaciones, factura_desglose, deposito_archivos, depositos_sobrante, presupuestos,
+DROP TABLE IF EXISTS alertas_programadas, documentos, pagos_hotel, contabilizaciones, factura_desglose, deposito_archivos, depositos_sobrante, presupuestos,
   compensaciones, logs, correos, revisiones_monto, convenios, factura_archivos, facturas,
   comprobantes_gasto, notas, autorizaciones, destino_vales, destino_transportes, destino_hoteles,
   solicitud_destinos, solicitudes, sesiones, reset_codes, prealta_archivos, prealtas, usuarios, folio_contador,
@@ -566,6 +566,14 @@ CREATE TABLE correos (
   KEY ix_correos_referencia (referencia)
 ) ENGINE=InnoDB COMMENT='Cada correo del portal queda registrado aquí (envío real por SMTP o simulado)';
 
+-- Alertas periódicas ya enviadas (una sola vez por periodo): hoy, la de Tesorería de los jueves.
+CREATE TABLE alertas_programadas (
+  clave       VARCHAR(60)  NOT NULL COMMENT 'Tipo de alerta, p. ej. tesoreria_semanal',
+  periodo     VARCHAR(20)  NOT NULL COMMENT 'Fecha (hora de México) o semana a la que corresponde el envío',
+  enviado_at  DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (clave, periodo)
+) ENGINE=InnoDB COMMENT='Alertas periódicas ya enviadas (una sola vez por periodo)';
+
 CREATE TABLE logs (
   id          VARCHAR(40)  NOT NULL,
   fecha       DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
@@ -715,6 +723,15 @@ INSERT INTO configuracion (clave, valor) VALUES
   ('bloquear_folio_monto_hotel', 'false'),
   ('sat_validacion_activa', 'true'),
   -- Contabilización a SAP al compensar (Configuración → Contabilización a SAP). Apagada por omisión.
+  -- Alertas por correo del flujo de viáticos (Configuración → Alertas del flujo de viáticos). Apagadas por omisión.
+  ('alertas_viaticos_activo', 'false'),
+  ('alertas_buzon_pruebas', '""'),
+  ('alertas_finanzas_destinatarios', '"alberto.felix@cklass.net"'),
+  ('alertas_tesoreria_destinatarios', '"alberto.felix@cklass.net, teresa.garcia@cklass.net, jorge.martinez@cklass.net, mariana.fernandez@cklass.net"'),
+  ('alertas_comprobacion_responsable', '"jessica.morales@cklass.net"'),
+  ('alertas_tesoreria_dia', '4'),
+  ('alertas_tesoreria_hora', '"17:00"'),
+  ('portal_url', '""'),
   ('sap_contabilizacion_activa', 'false'),
   ('sap_modo', '"simulado"'),
   ('sap_cuentas', '{}'),

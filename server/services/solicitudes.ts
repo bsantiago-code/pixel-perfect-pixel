@@ -7,6 +7,7 @@ import type { Auth } from "../auth.ts";
 import { exec, getPool, newId, one, rows, tx } from "../db.ts";
 import { scopeSolicitudes } from "../scope.ts";
 import { bad, forbidden, HttpError, notFound } from "../http.ts";
+import { avisarSolicitudCreada } from "./alertas.ts";
 import { despacharCorreos } from "./correo.ts";
 import { crearRevisionesMontoManual, type DestinoMonto } from "./revisiones.ts";
 
@@ -310,6 +311,8 @@ export async function guardarSolicitud(auth: Auth, editId: string | null, raw: u
   }, user.id);
   // Ya con la transacción confirmada: el envío por SMTP va en segundo plano y no afecta la respuesta.
   despacharCorreos(resultado.correos);
+  // Alerta del flujo: una solicitud NUEVA se le avisa a su jefe inmediato (no al editarla). Nunca lanza.
+  if (!resultado.editado) void avisarSolicitudCreada(resultado.id);
   const { correos: _correos, ...salida } = resultado;
   return salida;
 }

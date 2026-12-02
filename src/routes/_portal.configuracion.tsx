@@ -17,6 +17,7 @@ import {
   useUsuarios,
   type Config,
 } from "@/lib/queries";
+import { DIAS_ALERTA } from "@/lib/alertas";
 import { CONCEPTOS_CONTABLES, CUENTAS_FIJAS, claveCuentaConcepto } from "@/lib/sap";
 import { showErrorDialog } from "@/components/ErrorDialog";
 import { Paginacion, usePaginacion } from "@/components/portal/Paginacion";
@@ -246,6 +247,21 @@ function Configuracion() {
   const guardarCfg = useApiMutation((c: Config) => api.put("/config", { ...c, smtp_password: c.smtp_password || undefined }), {
     onSuccess: () => toast.success("Configuración guardada."),
   });
+  // Manda ya el recordatorio semanal a Tesorería (prueba); respeta el interruptor de alertas y el buzón de pruebas.
+  const probarTesoreria = useApiMutation(
+    () =>
+      api.post<{ estado: string; para: string[]; redirigido: boolean; personas: number; total: number }>(
+        "/alertas/tesoreria/probar",
+      ),
+    {
+      onSuccess: (r) =>
+        r.estado === "omitido"
+          ? toast.info("Alertas apagadas: el aviso de Tesorería solo quedó registrado como “Omitido” en Correos.")
+          : toast.success(
+              `Alerta de Tesorería ${r.estado === "simulado" ? "registrada (sin SMTP)" : "enviada"} a ${r.para.join(", ")}${r.redirigido ? " (buzón de pruebas)" : ""}.`,
+            ),
+    },
+  );
   // Envía un correo real con los valores del formulario (sin necesidad de guardar antes).
   const probarCorreo = useApiMutation(
     (c: Config) =>
@@ -410,6 +426,133 @@ function Configuracion() {
           </div>
         </div>
         <button onClick={saveCfg} className="ckl-btn-primary mt-4">Guardar</button>
+      </div>
+
+      <div className="ckl-card p-5 lg:col-span-2">
+        <div className="flex items-start justify-between gap-4">
+          <div>
+            <h3 className="text-base font-semibold">Alertas del flujo de viáticos</h3>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Correos automáticos del flujo de Solicitud (jefe inmediato → Finanzas → solicitante) y de Comprobación
+              (usuario ↔ seguimiento), más el recordatorio semanal a Tesorería. Requiere también el “Envío de correos”
+              y el SMTP de Parámetros de notificación.
+            </p>
+          </div>
+          <Switch
+            aria-label="Enviar alertas del flujo de viáticos"
+            checked={!!draft.alertas_viaticos_activo}
+            onCheckedChange={(v) => setDraft({ ...draft, alertas_viaticos_activo: v })}
+          />
+        </div>
+        <div
+          className="mt-3 rounded-md p-2 text-xs"
+          style={
+            draft.alertas_viaticos_activo
+              ? { background: "#D8F3DC", color: "#2D6A4F" }
+              : { background: "#FEF3C7", color: "#B45309" }
+          }
+        >
+          {draft.alertas_viaticos_activo
+            ? "Encendido: las alertas se envían a sus destinatarios reales (o al buzón de pruebas si lo capturas)."
+            : "Apagado: no se envía ningún correo del flujo. Cada aviso solo queda registrado como “Omitido” en la lista de Correos."}
+        </div>
+        <div className="mt-4 grid gap-3 lg:grid-cols-2">
+          <div className="lg:col-span-2">
+            <label className="ckl-label" htmlFor="alertas-buzon">Buzón de pruebas (opcional)</label>
+            <input
+              id="alertas-buzon"
+              className="ckl-input"
+              type="email"
+              placeholder="pruebas@cklass.net"
+              value={draft.alertas_buzon_pruebas}
+              onChange={(e) => setDraft({ ...draft, alertas_buzon_pruebas: e.target.value })}
+            />
+            <p className="mt-1 text-[11px] text-muted-foreground">
+              Si lo capturas, TODAS las alertas (aunque estén encendidas) se envían solo a este buzón con el asunto
+              “[PRUEBA → destinatarios reales]”. Déjalo vacío para enviar a los destinatarios reales.
+            </p>
+          </div>
+          <div>
+            <label className="ckl-label" htmlFor="alertas-fin">Finanzas (segunda autorización)</label>
+            <input
+              id="alertas-fin"
+              className="ckl-input"
+              value={draft.alertas_finanzas_destinatarios}
+              onChange={(e) => setDraft({ ...draft, alertas_finanzas_destinatarios: e.target.value })}
+            />
+            <p className="mt-1 text-[11px] text-muted-foreground">
+              Se avisa cuando el jefe autoriza y el monto requiere a Finanzas. Varios correos separados por coma.
+            </p>
+          </div>
+          <div>
+            <label className="ckl-label" htmlFor="alertas-comp">Seguimiento de comprobación</label>
+            <input
+              id="alertas-comp"
+              className="ckl-input"
+              value={draft.alertas_comprobacion_responsable}
+              onChange={(e) => setDraft({ ...draft, alertas_comprobacion_responsable: e.target.value })}
+            />
+            <p className="mt-1 text-[11px] text-muted-foreground">
+              Persona que da seguimiento: se le avisa al completarse una comprobación y al cargar un depósito sobrante.
+            </p>
+          </div>
+          <div className="lg:col-span-2">
+            <label className="ckl-label" htmlFor="alertas-tes">Tesorería (recordatorio semanal)</label>
+            <input
+              id="alertas-tes"
+              className="ckl-input"
+              value={draft.alertas_tesoreria_destinatarios}
+              onChange={(e) => setDraft({ ...draft, alertas_tesoreria_destinatarios: e.target.value })}
+            />
+          </div>
+          <div>
+            <label className="ckl-label" htmlFor="alertas-dia">Día del recordatorio</label>
+            <select
+              id="alertas-dia"
+              className="ckl-input"
+              value={draft.alertas_tesoreria_dia}
+              onChange={(e) => setDraft({ ...draft, alertas_tesoreria_dia: Number(e.target.value) })}
+            >
+              {DIAS_ALERTA.map((d, i) => (
+                <option key={d} value={i}>{d}</option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="ckl-label" htmlFor="alertas-hora">Hora (hora de México)</label>
+            <input
+              id="alertas-hora"
+              className="ckl-input"
+              type="time"
+              value={draft.alertas_tesoreria_hora}
+              onChange={(e) => setDraft({ ...draft, alertas_tesoreria_hora: e.target.value })}
+            />
+          </div>
+          <div className="lg:col-span-2">
+            <label className="ckl-label" htmlFor="alertas-url">Dirección del portal (para los enlaces, opcional)</label>
+            <input
+              id="alertas-url"
+              className="ckl-input"
+              placeholder="https://viaticos.cklass.net"
+              value={draft.portal_url}
+              onChange={(e) => setDraft({ ...draft, portal_url: e.target.value })}
+            />
+          </div>
+        </div>
+        <div className="mt-4 flex flex-wrap gap-2">
+          <button onClick={saveCfg} className="ckl-btn-primary">Guardar</button>
+          <button
+            type="button"
+            className="ckl-btn-outline"
+            disabled={probarTesoreria.isPending}
+            onClick={() => probarTesoreria.mutate()}
+          >
+            Enviar alerta de Tesorería de prueba
+          </button>
+        </div>
+        <p className="mt-2 text-[11px] text-muted-foreground">
+          La prueba usa lo ya guardado (guarda antes de probar) y respeta el interruptor y el buzón de pruebas.
+        </p>
       </div>
 
       <div className="ckl-card p-5 lg:col-span-2">

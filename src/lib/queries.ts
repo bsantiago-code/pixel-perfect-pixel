@@ -68,6 +68,15 @@ export type Config = {
   sap_contabilizacion_activa: boolean;
   sap_modo: "simulado" | "real";
   sap_cuentas: Record<string, string>;
+  // Alertas por correo del flujo de viáticos (apagadas por omisión). Listas de correos separadas por coma.
+  alertas_viaticos_activo: boolean;
+  alertas_buzon_pruebas: string;
+  alertas_finanzas_destinatarios: string;
+  alertas_tesoreria_destinatarios: string;
+  alertas_comprobacion_responsable: string;
+  alertas_tesoreria_dia: number; // 0 = domingo … 6 = sábado
+  alertas_tesoreria_hora: string; // hh:mm, hora de México
+  portal_url: string;
   bloquear_autorizacion_sin_presupuesto: boolean;
   pagos_hotel_desde: string; // yyyy-mm-dd: hospedajes desde esta fecha se pagan por depósito
   palabras_prohibidas_alcohol: string[];
@@ -97,6 +106,15 @@ export const CONFIG_DEFAULTS: Config = {
   sap_contabilizacion_activa: false,
   sap_modo: "simulado",
   sap_cuentas: {},
+  alertas_viaticos_activo: false,
+  alertas_buzon_pruebas: "",
+  alertas_finanzas_destinatarios: "alberto.felix@cklass.net",
+  alertas_tesoreria_destinatarios:
+    "alberto.felix@cklass.net, teresa.garcia@cklass.net, jorge.martinez@cklass.net, mariana.fernandez@cklass.net",
+  alertas_comprobacion_responsable: "jessica.morales@cklass.net",
+  alertas_tesoreria_dia: 4,
+  alertas_tesoreria_hora: "17:00",
+  portal_url: "",
   bloquear_autorizacion_sin_presupuesto: false,
   pagos_hotel_desde: "",
   palabras_prohibidas_alcohol: PALABRAS_DEFAULT.alcohol,

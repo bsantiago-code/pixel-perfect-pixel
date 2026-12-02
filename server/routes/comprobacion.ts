@@ -16,6 +16,7 @@ import { exec, newId, one, rows, tx } from "../db.ts";
 import { bad, forbidden, HttpError, notFound } from "../http.ts";
 import { comprobanteOut, depositoOut, facturaOut } from "../mappers.ts";
 import { scopeSolicitudes } from "../scope.ts";
+import { avisarComprobacionLista, avisarDepositoSobrante, avisarResultadoValidacion } from "../services/alertas.ts";
 import { guardarDesglose } from "../services/contabilidad.ts";
 import { consultarEstadoCfdi } from "../services/sat.ts";
 import { exigirAlcance, exigirAlcancePorFolio } from "../services/solicitudes.ts";
@@ -262,6 +263,7 @@ comprobacionRouter.post(
     }
 
     let excedente = 0;
+    const completoAntes = await folioComprobado(String(reng.solicitud_id)); // para avisar solo al COMPLETARSE
     try {
     await tx(async (c) => {
       // Se bloquea el renglón para calcular el pendiente sin carreras.
@@ -330,6 +332,8 @@ comprobacionRouter.post(
       reng.solicitud_id,
       reng.concepto,
     ]);
+    // Alerta: el folio acaba de quedar 100 % comprobado → a quien da seguimiento. Nunca lanza.
+    if (!completoAntes && (await folioComprobado(String(reng.solicitud_id)))) void avisarComprobacionLista(String(reng.solicitud_id));
     res.status(201).json({ renglon: comprobanteOut(r!), uuid, total, excedente });
   },
 );
@@ -395,6 +399,27 @@ comprobacionRouter.delete("/comprobacion/facturas/:key", requirePerm("comprobar"
 const EXT_DEPOSITO = /\.(pdf|jpe?g|png)$/i;
 
 const redondear2 = (n: number) => Math.round(n * 100) / 100;
+
+/** ¿El folio está 100 % comprobado? (renglones + depósitos sobrantes; mismo criterio que avanceComprobacion). */
+async function folioComprobado(folio: string): Promise<boolean> {
+  const t = await one<R>(
+    `SELECT COALESCE(SUM(monto_solicitado), 0) AS sol, COALESCE(SUM(monto_comprobado), 0) AS comp
+       FROM comprobantes_gasto WHERE solicitud_id = ?`,
+    [folio],
+  );
+  const d = await one<R>("SELECT COALESCE(SUM(monto), 0) AS dep FROM depositos_sobrante WHERE solicitud_id = ?", [folio]);
+  const sol = redondear2(Number(t?.sol) || 0);
+  return sol > 0 && redondear2((Number(t?.comp) || 0) + (Number(d?.dep) || 0)) >= sol;
+}
+
+/** ¿Todos los renglones con monto están validados por Compras? (mismo criterio que avanceValidacion). */
+async function folioValidado(folio: string): Promise<boolean> {
+  const t = await one<R>(
+    `SELECT COUNT(*) AS n, SUM(validado = 1) AS ok FROM comprobantes_gasto WHERE solicitud_id = ? AND monto_solicitado > 0`,
+    [folio],
+  );
+  return Number(t?.n) > 0 && Number(t?.ok) === Number(t?.n);
+}
 
 // Depósitos de los folios dentro del alcance del usuario (alimentan avanceComprobacion en el front).
 comprobacionRouter.get("/comprobacion/depositos", async (req, res) => {
@@ -464,6 +489,7 @@ comprobacionRouter.post(
     }
 
     const id = newId("dep_");
+    const completoAntesDep = await folioComprobado(folio);
     try {
       await tx(async (c) => {
         // Se bloquean los renglones del folio para calcular el pendiente sin carreras entre depósitos y facturas.
@@ -513,6 +539,9 @@ comprobacionRouter.post(
       "SELECT d.*, u.nombre AS creado_por_nombre FROM depositos_sobrante d LEFT JOIN usuarios u ON u.id = d.creado_por WHERE d.id = ?",
       [id],
     );
+    // Alertas: ficha de depósito cargada y, si con ella el folio se completa, comprobación lista. Nunca lanzan.
+    void avisarDepositoSobrante({ folio, monto, archivo: f.originalname, quien: auth.user.nombre });
+    if (!completoAntesDep && (await folioComprobado(folio))) void avisarComprobacionLista(folio);
     res.status(201).json(depositoOut(r!));
   },
 );
@@ -572,12 +601,28 @@ comprobacionRouter.patch("/comprobacion/renglones/:folio/:concepto/validacion", 
     sets.push("nota_validacion = ?");
     params.push(body.nota.trim() || null);
   }
+  const validadoAntes = await folioValidado(String(r.solicitud_id));
   if (sets.length) {
     await exec(`UPDATE comprobantes_gasto SET ${sets.join(", ")} WHERE solicitud_id = ? AND concepto = ?`, [
       ...params,
       r.solicitud_id,
       r.concepto,
     ]);
+    // Alertas al dueño del folio (nunca lanzan): aceptada = todos los conceptos validados; observación = Compras quitó
+    // una validación o dejó una nota en un concepto que no está validado.
+    const folio = String(r.solicitud_id);
+    const actual = await one<R>("SELECT validado, nota_validacion FROM comprobantes_gasto WHERE solicitud_id = ? AND concepto = ?", [folio, r.concepto]);
+    if (!validadoAntes && (await folioValidado(folio))) {
+      void avisarResultadoValidacion({ folio, tipo: "aceptada", quien: auth.user.nombre });
+    } else if (
+      (body.validado === false && !!r.validado) ||
+      (body.nota !== undefined && body.nota.trim() !== "" && !Number(actual?.validado))
+    ) {
+      void avisarResultadoValidacion({
+        folio, tipo: "observacion", quien: auth.user.nombre, concepto: String(r.concepto),
+        nota: (actual?.nota_validacion as string | null) ?? body.nota ?? null,
+      });
+    }
   }
   res.json(
     comprobanteOut(

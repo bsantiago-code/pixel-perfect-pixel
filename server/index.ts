@@ -15,6 +15,7 @@ import { pagosRouter } from "./routes/pagos.ts";
 import { preregistrosRouter } from "./routes/preregistros.ts";
 import { presupuestosRouter } from "./routes/presupuestos.ts";
 import { solicitudesRouter } from "./routes/solicitudes.ts";
+import { iniciarProgramador } from "./services/alertas.ts";
 import { cifrarSecretosPendientes, exigirLlave } from "./seguridad.ts";
 import { validarConfigAlmacen } from "./storage/index.ts";
 
@@ -61,5 +62,6 @@ cifrarSecretosPendientes()
   .then(() => {
     app.listen(port, "127.0.0.1", () => {
       console.log(`API Portal de Viáticos escuchando en http://127.0.0.1:${port}`);
+      iniciarProgramador(); // alerta semanal a Tesorería (jueves 17:00, hora de México)
     });
   });

@@ -6,6 +6,7 @@ import { exec, one, rows, withConn } from "../db.ts";
 import { bad, forbidden, HttpError, notFound } from "../http.ts";
 import { autorizacionOut, comprobanteOut, destinosDe, solicitudOut } from "../mappers.ts";
 import { scopeSolicitudes } from "../scope.ts";
+import { avisarDecision } from "../services/alertas.ts";
 import { bloqueoNuevaSolicitud, exigirAlcance, guardarSolicitud } from "../services/solicitudes.ts";
 import { exigirNoCompensado } from "./compensaciones.ts";
 import { presupuestoDeSolicitud } from "./presupuestos.ts";
@@ -102,8 +103,12 @@ solicitudesRouter.delete("/solicitudes/:id", async (req, res) => {
 
 // ───────── autorización (reglas en sp_autorizar_solicitud) ─────────
 async function decidir(userId: string, solicitudId: string, decision: "autorizado" | "rechazado", nota: string | null) {
+  const antes = await one<R>("SELECT jefe_status, finanzas_status, estatus FROM solicitudes WHERE id = ?", [solicitudId]);
   await withConn(userId, (c) => c.query("CALL sp_autorizar_solicitud(?, ?, ?, ?)", [solicitudId, userId, decision, nota]));
   const s = await one<R>("SELECT * FROM solicitudes WHERE id = ?", [solicitudId]);
+  // Alerta por correo (jefe → solicitante/Finanzas; Finanzas → solicitante y jefe). Ya confirmada la decisión; no lanza.
+  const decisor = (await one<{ nombre: string }>("SELECT nombre FROM usuarios WHERE id = ?", [userId]))?.nombre ?? "";
+  void avisarDecision({ solicitudId, antes: antes ?? {}, despues: s!, decision, decisor, nota });
   return solicitudOut(s!);
 }
 

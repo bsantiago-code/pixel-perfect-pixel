@@ -142,9 +142,16 @@ export async function estadoCorreoActual(db: Db): Promise<"omitido" | "simulado"
  */
 export async function encolarCorreos(
   db: Db,
-  m: { destinatarios: { id: string; correo: string }[]; asunto: string; cuerpo: string; referencia: string },
+  m: {
+    destinatarios: { id: string; correo: string }[];
+    asunto: string;
+    cuerpo: string;
+    referencia: string;
+    /** Fuerza el estado (p. ej. 'omitido' cuando las alertas del flujo de viáticos están apagadas). */
+    estado?: "omitido" | "simulado" | "pendiente";
+  },
 ): Promise<string[]> {
-  const estado = await estadoCorreoActual(db);
+  const estado = m.estado ?? (await estadoCorreoActual(db));
   const pendientes: string[] = [];
   for (const d of m.destinatarios) {
     const id = newId("mail_");

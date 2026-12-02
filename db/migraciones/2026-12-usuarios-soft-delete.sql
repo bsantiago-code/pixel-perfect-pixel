@@ -24,7 +24,7 @@ CREATE TRIGGER trg_usuarios_bd BEFORE DELETE ON usuarios FOR EACH ROW
 BEGIN
   SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT =
     'Los usuarios no se eliminan para conservar el historial; desactívalo (activo = 0) en su lugar.';
-END$
+END$$
 
 -- Usuarios: autorizaciones.user_nombre siempre es el nombre vigente del usuario (se propaga al renombrar).
 -- Al asignarle departamento a quien no tenía, sus folios sin departamento pasan a ese departamento

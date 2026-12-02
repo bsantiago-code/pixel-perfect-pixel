@@ -22,7 +22,7 @@ import { showErrorDialog } from "@/components/ErrorDialog";
 import { Paginacion, usePaginacion } from "@/components/portal/Paginacion";
 import type { Sociedad, Role, CorreoSimulado } from "@/lib/store";
 import { Switch } from "@/components/ui/switch";
-import { Modal } from "./_portal.solicitar";
+import { DateField, Modal } from "./_portal.solicitar";
 
 // Normaliza el nombre capturado a un identificador consistente con el resto
 // de los roles (snake_case, sin acentos) — se usa como comparación en varias
@@ -320,6 +320,12 @@ function Configuracion() {
             <select className="ckl-input" value={draft.dia_deposito} onChange={(e) => setDraft({ ...draft, dia_deposito: e.target.value })}>
               {["Lunes", "Martes", "Miércoles", "Jueves", "Viernes"].map((d) => <option key={d}>{d}</option>)}
             </select>
+            <p className="mt-1 text-[11px] text-muted-foreground">Día del corte de Pagos pendientes: Finanzas deposita los hoteles de la semana siguiente.</p>
+          </div>
+          <div>
+            <label className="ckl-label">Pagos de hotel por depósito desde</label>
+            <DateField value={draft.pagos_hotel_desde} onChange={(v) => setDraft({ ...draft, pagos_hotel_desde: v })} />
+            <p className="mt-1 text-[11px] text-muted-foreground">Solo los hospedajes que empiezan en esta fecha o después aparecen en Pagos pendientes (los anteriores se pagaron con tarjeta corporativa).</p>
           </div>
           <div><label className="ckl-label">Email compras</label><input className="ckl-input" value={draft.email_compras} onChange={(e) => setDraft({ ...draft, email_compras: e.target.value })} /></div>
           <div className="flex items-center justify-between gap-4 rounded-lg border p-3">

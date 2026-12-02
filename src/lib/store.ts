@@ -582,6 +582,107 @@ export type Convenio = {
   actualizado_at: string; // ISO
 };
 
+// ───────── Pagos pendientes de hotel (Finanzas, permiso pagos_pendientes) ─────────
+// El hotel se le DEPOSITA al usuario (ya no se paga con tarjeta corporativa). Finanzas paga el "Día de
+// depósito" de Configuración (por omisión Viernes). El corte es automático: en el corte de ese día entran las
+// estancias de folios autorizados cuyo hospedaje empieza la semana siguiente (día siguiente al corte + 6 días)
+// y, como "Atrasado", las que empiezan el día del corte o antes y siguen sin pagar.
+export const DIAS_SEMANA = ["Domingo", "Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado"];
+
+export type Corte = {
+  corte: string; // yyyy-mm-dd, día del corte (último "Día de depósito" ≤ la fecha consultada)
+  semana_inicio: string; // día siguiente al corte
+  semana_fin: string; // corte + 7
+};
+
+/** Corte al que pertenece `fecha`: el último `diaDeposito` (Lunes…Domingo) igual o anterior a `fecha`. */
+export function corteDeposito(fecha: string, diaDeposito: string): Corte {
+  const objetivo = Math.max(0, DIAS_SEMANA.indexOf(diaDeposito)); // desconocido → Domingo (no debería pasar)
+  const d = fechaDe(fecha);
+  const atras = (d.getDay() - objetivo + 7) % 7;
+  const corte = new Date(d.getFullYear(), d.getMonth(), d.getDate() - atras);
+  const mas = (n: number) => isoDe(new Date(corte.getFullYear(), corte.getMonth(), corte.getDate() + n));
+  return { corte: isoDe(corte), semana_inicio: mas(1), semana_fin: mas(7) };
+}
+
+/** Mismo día de la semana, `semanas` antes (negativo) o después (positivo). */
+export function moverSemanas(fecha: string, semanas: number): string {
+  const d = fechaDe(fecha);
+  return isoDe(new Date(d.getFullYear(), d.getMonth(), d.getDate() + semanas * 7));
+}
+
+/**
+ * Valida una CLABE interbancaria: 18 dígitos y dígito verificador correcto (ponderaciones 3, 7, 1 sobre los
+ * primeros 17 dígitos, estándar de Banxico). Devuelve el mensaje de error o null si es válida.
+ */
+export function validarClabe(clabe: string): string | null {
+  const c = clabe.replace(/\s+/g, "");
+  if (!/^\d{18}$/.test(c)) return "La CLABE debe tener exactamente 18 dígitos.";
+  const pesos = [3, 7, 1];
+  let suma = 0;
+  for (let i = 0; i < 17; i++) suma += (Number(c[i]) * pesos[i % 3]) % 10;
+  const verificador = (10 - (suma % 10)) % 10;
+  if (verificador !== Number(c[17])) return "La CLABE no es válida (el dígito verificador no coincide).";
+  return null;
+}
+
+/** CLABE enmascarada para listas y bitácora: solo los últimos 4 dígitos. */
+export const clabeOculta = (clabe: string | null | undefined) =>
+  clabe ? `•••• ${clabe.slice(-4)}` : "";
+
+/** Estancia de hotel por pagar (o pagada) al usuario. */
+export type EstanciaPago = {
+  estancia_id: string;
+  solicitud_id: string; // id interno de la solicitud
+  folio: string;
+  empresa: string;
+  destino: string;
+  hotel: string;
+  ciudad: string | null;
+  tipo_habitacion: TipoHabitacion;
+  fecha_inicio: string; // yyyy-mm-dd
+  fecha_fin: string;
+  noches: number;
+  tarifa: number;
+  monto: number;
+  atrasado: boolean; // empieza el día del corte o antes y sigue sin pagar
+};
+
+/** Lo que hay que depositarle a una persona en un corte. */
+export type GrupoPago = {
+  user_id: string;
+  usuario: string;
+  correo: string;
+  banco: string | null;
+  clabe: string | null; // en claro: solo llega a quien tiene pagos_pendientes
+  total: number;
+  atrasado: boolean;
+  estancias: EstanciaPago[];
+};
+
+export type PagosPendientes = Corte & {
+  dia_deposito: string;
+  pagos_desde: string; // configuracion.pagos_hotel_desde (fecha de arranque del pago por depósito)
+  hoy: string;
+  total: number;
+  grupos: GrupoPago[];
+};
+
+/** Depósito ya registrado (historial). */
+export type DepositoHotel = {
+  deposito_id: string;
+  user_id: string;
+  usuario: string;
+  corte: string;
+  fecha_pago: string;
+  referencia: string;
+  notas: string;
+  total: number;
+  pagado_por: string;
+  pagado_at: string; // ISO
+  estancias: Omit<EstanciaPago, "atrasado">[];
+};
+
 // ───────── Comprobantes (facturas) por par XML + PDF ─────────
 // Un concepto con factura se considera comprobado solo cuando el usuario carga el
 // **par XML + PDF** juntos; los dos archivos comparten `par_id`, el XML trae el

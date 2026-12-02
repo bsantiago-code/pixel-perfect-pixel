@@ -270,8 +270,9 @@ function Solicitar() {
     const comida = diasTot * config.monto_comida_diario * personas;
     const automovil = gasolina + caseta;
     const total = comida + foraneo + local + otros + hotel + automovil;
-    // Avión y Gasolina se pagan directo con la tarjeta corporativa: no se depositan al
-    // viajero. El hospedaje (100%) y la caseta sí se depositan (quedan en el total a depositar).
+    // Avión y Gasolina se pagan directo con la tarjeta corporativa: no se depositan al viajero.
+    // El hotel SÍ se le deposita (Finanzas lo paga en el corte semanal, módulo Pagos pendientes) y
+    // la caseta también: ambos quedan dentro del total a depositar.
     const pagoDirecto = avion + gasolina;
     const deposito = total - pagoDirecto;
     return {

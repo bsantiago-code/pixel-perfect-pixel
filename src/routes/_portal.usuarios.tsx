@@ -4,10 +4,18 @@ import { Edit2, Plus, UserCog } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/lib/auth";
 import { api } from "@/lib/api";
-import { lista, useApiMutation, useDepartamentos, useRoles, useUsuarios } from "@/lib/queries";
+import {
+  lista,
+  useApiMutation,
+  useCuentaBancaria,
+  useDepartamentos,
+  useRoles,
+  useUsuarios,
+  type CuentaBancaria,
+} from "@/lib/queries";
 import { showErrorDialog } from "@/components/ErrorDialog";
 import { Paginacion, usePaginacion } from "@/components/portal/Paginacion";
-import type { Departamento, Role, User } from "@/lib/store";
+import { validarClabe, type Departamento, type Role, type User } from "@/lib/store";
 import { Modal } from "./_portal.solicitar";
 
 export const Route = createFileRoute("/_portal/usuarios")({
@@ -38,14 +46,23 @@ function Usuarios() {
   const [creating, setCreating] = useState(false);
   const { visibles: paginaUsuarios, paginacion } = usePaginacion(users);
 
-  const crear = useApiMutation((u: User) => api.post("/usuarios", u), {
+  // La cuenta bancaria (banco + CLABE cifrada) se guarda con su propio endpoint, después del usuario.
+  // `cuenta` = null cuando no cambió.
+  type Guardado = { u: User; cuenta: CuentaBancaria | null };
+  const crear = useApiMutation(async ({ u, cuenta }: Guardado) => {
+    const nuevo = await api.post<User>("/usuarios", u);
+    if (cuenta) await api.put(`/usuarios/${nuevo.id}/cuenta`, cuenta);
+  }, {
     onSuccess: () => {
       toast.success("Usuario creado.");
       setEdit(null);
       setCreating(false);
     },
   });
-  const actualizar = useApiMutation((u: User) => api.put(`/usuarios/${u.id}`, u), {
+  const actualizar = useApiMutation(async ({ u, cuenta }: Guardado) => {
+    await api.put(`/usuarios/${u.id}`, u);
+    if (cuenta) await api.put(`/usuarios/${u.id}/cuenta`, cuenta);
+  }, {
     onSuccess: () => {
       toast.success("Usuario actualizado.");
       setEdit(null);
@@ -76,19 +93,24 @@ function Usuarios() {
     setEdit(u);
   };
 
-  const save = (u: User) => {
+  const save = (u: User, cuenta: CuentaBancaria | null) => {
     if (roleName(u.rol_id) === "administrador" && !soyAdmin) {
       showErrorDialog("Solo un administrador puede asignar el rol de administrador.");
       return;
+    }
+    if (cuenta?.clabe) {
+      const err = validarClabe(cuenta.clabe);
+      if (err) return showErrorDialog(err);
+      if (!cuenta.banco.trim()) return showErrorDialog("Captura el banco de la CLABE.");
     }
     if (creating) {
       if (!u.password) {
         showErrorDialog("Captura una contraseña para el nuevo usuario.");
         return;
       }
-      crear.mutate(u);
+      crear.mutate({ u, cuenta });
     } else {
-      actualizar.mutate(u);
+      actualizar.mutate({ u, cuenta });
     }
   };
 
@@ -209,9 +231,16 @@ function Usuarios() {
   );
 }
 
-function UserModal({ user, roles, users, departamentos, onClose, onSave }: { user: User; roles: Role[]; users: User[]; departamentos: Departamento[]; onClose: () => void; onSave: (u: User) => void }) {
+function UserModal({ user, roles, users, departamentos, onClose, onSave }: { user: User; roles: Role[]; users: User[]; departamentos: Departamento[]; onClose: () => void; onSave: (u: User, cuenta: CuentaBancaria | null) => void }) {
   const [u, setU] = useState<User>(user);
   const set = (k: keyof User, v: any) => setU((x) => ({ ...x, [k]: v }));
+  // Cuenta bancaria para el depósito del hotel (Pagos pendientes). Solo se envía si cambió.
+  const { data: cuentaActual, isLoading: cargandoCuenta } = useCuentaBancaria(user.id || null);
+  const [cuenta, setCuenta] = useState<CuentaBancaria | null>(null); // null = sin tocar
+  const banco = cuenta?.banco ?? cuentaActual?.banco ?? "";
+  const clabe = cuenta?.clabe ?? cuentaActual?.clabe ?? "";
+  const setCampoCuenta = (k: keyof CuentaBancaria, v: string) =>
+    setCuenta({ banco, clabe, [k]: v });
   return (
     <Modal onClose={onClose}>
       <h3 className="mb-3 flex items-center gap-2 text-lg font-semibold"><UserCog size={18} /> {user.id ? "Editar usuario" : "Nuevo usuario"}</h3>
@@ -251,10 +280,20 @@ function UserModal({ user, roles, users, departamentos, onClose, onSave }: { use
           Autorizado para viajar
           <span className="text-xs text-muted-foreground">(desmarcado = “No Autorizado para Viajar”: no puede crear solicitudes)</span>
         </label>
+        <div className="col-span-2 mt-1 border-t pt-3 text-sm font-semibold">Cuenta para depósitos</div>
+        <div>
+          <label className="ckl-label" htmlFor="u-banco">Banco</label>
+          <input id="u-banco" className="ckl-input" maxLength={80} value={banco} disabled={cargandoCuenta} onChange={(e) => setCampoCuenta("banco", e.target.value)} />
+        </div>
+        <div>
+          <label className="ckl-label" htmlFor="u-clabe">CLABE (18 dígitos)</label>
+          <input id="u-clabe" className="ckl-input font-mono" inputMode="numeric" maxLength={18} value={clabe} disabled={cargandoCuenta} onChange={(e) => setCampoCuenta("clabe", e.target.value.replace(/\D/g, ""))} />
+        </div>
+        <p className="col-span-2 text-[11px] text-muted-foreground">Finanzas la usa para depositarle el hotel. Se guarda cifrada y solo la ven Usuarios y Pagos pendientes.</p>
       </div>
       <div className="mt-5 flex justify-end gap-2">
         <button onClick={onClose} className="ckl-btn-ghost">Cancelar</button>
-        <button onClick={() => onSave(u)} className="ckl-btn-primary">Guardar</button>
+        <button onClick={() => onSave(u, cuenta)} className="ckl-btn-primary">Guardar</button>
       </div>
     </Modal>
   );

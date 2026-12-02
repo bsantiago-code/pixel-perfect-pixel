@@ -14,7 +14,9 @@ import type {
   Convenio,
   CorreoSimulado,
   Departamento,
+  DepositoHotel,
   Factura,
+  PagosPendientes,
   Hotel,
   LogEvento,
   Presupuesto,
@@ -67,6 +69,7 @@ export type Config = {
   sap_modo: "simulado" | "real";
   sap_cuentas: Record<string, string>;
   bloquear_autorizacion_sin_presupuesto: boolean;
+  pagos_hotel_desde: string; // yyyy-mm-dd: hospedajes desde esta fecha se pagan por depósito
   palabras_prohibidas_alcohol: string[];
   palabras_prohibidas_tabaco: string[];
   palabras_prohibidas_higiene: string[];
@@ -95,6 +98,7 @@ export const CONFIG_DEFAULTS: Config = {
   sap_modo: "simulado",
   sap_cuentas: {},
   bloquear_autorizacion_sin_presupuesto: false,
+  pagos_hotel_desde: "",
   palabras_prohibidas_alcohol: PALABRAS_DEFAULT.alcohol,
   palabras_prohibidas_tabaco: PALABRAS_DEFAULT.tabaco,
   palabras_prohibidas_higiene: PALABRAS_DEFAULT.higiene,
@@ -281,6 +285,36 @@ export const useFoliosPresupuesto = (id: string | null) =>
     enabled: !!id,
   });
 
+// Pagos pendientes de hotel (Finanzas). `corte` = cualquier fecha de la semana del corte (yyyy-mm-dd);
+// sin ella, el corte de hoy.
+export const usePagosPendientes = (corte: string | null, enabled = true) =>
+  useQuery({
+    queryKey: ["pagos-pendientes", corte],
+    queryFn: () =>
+      api.get<PagosPendientes>(`/pagos-hotel/pendientes${corte ? `?corte=${corte}` : ""}`),
+    enabled,
+  });
+
+export const useHistorialPagos = (rango: { desde?: string; hasta?: string }, enabled = true) => {
+  const qs = new URLSearchParams();
+  if (rango.desde) qs.set("desde", rango.desde);
+  if (rango.hasta) qs.set("hasta", rango.hasta);
+  return useQuery({
+    queryKey: ["pagos-historial", rango],
+    queryFn: () => api.get<DepositoHotel[]>(`/pagos-hotel/historial?${qs}`),
+    enabled,
+  });
+};
+
+/** Banco y CLABE de un usuario (solo gestionar_usuarios; no viaja en GET /usuarios). */
+export type CuentaBancaria = { banco: string; clabe: string };
+export const useCuentaBancaria = (userId: string | null | undefined) =>
+  useQuery({
+    queryKey: ["cuenta-bancaria", userId],
+    queryFn: () => api.get<CuentaBancaria>(`/usuarios/${userId}/cuenta`),
+    enabled: !!userId,
+  });
+
 export const useConvenios = (enabled = true) =>
   useQuery({ queryKey: ["convenios"], queryFn: () => api.get<Convenio[]>("/convenios"), enabled });
 
@@ -323,16 +357,25 @@ export const lista = <T,>(data: T[] | undefined): T[] => data ?? (VACIO as T[]);
 /**
  * Mutación genérica: al terminar invalida TODAS las consultas (los datos son pocos y así ninguna
  * pantalla queda desactualizada) y muestra el error de la API en el diálogo estándar.
+ *
+ * `recargarEnSegundoPlano`: la mutación se da por terminada en cuanto el servidor confirma, sin esperar
+ * a que se recarguen todas las consultas (p. ej. el diálogo de subir comprobante se cierra de inmediato
+ * y la tabla se actualiza un instante después). Por omisión se espera la recarga, como siempre.
  */
 export function useApiMutation<TVars = void, TRes = unknown>(
   fn: (vars: TVars) => Promise<TRes>,
-  opts: { onSuccess?: (res: TRes, vars: TVars) => void; silencioso?: boolean } = {},
+  opts: {
+    onSuccess?: (res: TRes, vars: TVars) => void;
+    silencioso?: boolean;
+    recargarEnSegundoPlano?: boolean;
+  } = {},
 ) {
   const qc = useQueryClient();
   return useMutation<TRes, Error, TVars>({
     mutationFn: fn,
     onSuccess: async (res, vars) => {
-      await qc.invalidateQueries();
+      const recarga = qc.invalidateQueries();
+      if (!opts.recargarEnSegundoPlano) await recarga;
       opts.onSuccess?.(res, vars);
     },
     onError: (e) => {

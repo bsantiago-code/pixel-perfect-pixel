@@ -152,6 +152,9 @@ export type Preregistro = {
   banco?: string;
   cuenta?: string;
   clabe?: string;
+  /** Comparación automática de la CLABE con el texto de la carátula adjunta. */
+  clabe_en_caratula?: "coincide" | "no_encontrada" | "no_verificable" | null;
+  tiene_caratula?: boolean;
 };
 /** Sociedades del formulario de Pre-Registro (endpoint público: aún no hay sesión). */
 export const useSociedadesPublicas = () =>
@@ -383,3 +386,20 @@ export function useApiMutation<TVars = void, TRes = unknown>(
     },
   });
 }
+
+// ───────── Políticas y Manuales ─────────
+export type Documento = {
+  id: string;
+  titulo: string;
+  categoria: "manual" | "politica";
+  descripcion: string;
+  archivo_nombre: string;
+  tamano: number;
+  subido_por: string | null;
+  subido_por_nombre: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export const useDocumentos = () =>
+  useQuery({ queryKey: ["documentos"], queryFn: () => api.get<Documento[]>("/documentos") });

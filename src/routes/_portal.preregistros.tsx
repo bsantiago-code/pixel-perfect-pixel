@@ -92,6 +92,18 @@ function Preregistros() {
                     <div>{p.banco || "—"}</div>
                     <div className="text-muted-foreground">Cuenta: {p.cuenta || "—"}</div>
                     <div className="text-muted-foreground">CLABE: {p.clabe || "—"}</div>
+                    {p.tiene_caratula && (
+                      <div className="mt-1 flex flex-wrap items-center gap-2">
+                        <a className="underline" href={`/api/preregistros/${p.usuario_id}/caratula`} target="_blank" rel="noreferrer">
+                          Ver carátula
+                        </a>
+                        {p.clabe_en_caratula === "coincide" && <span className="font-semibold text-green-700">CLABE coincide</span>}
+                        {p.clabe_en_caratula === "no_encontrada" && (
+                          <span className="font-semibold" style={{ color: "#B45309" }}>CLABE no aparece en la carátula</span>
+                        )}
+                        {p.clabe_en_caratula === "no_verificable" && <span className="text-muted-foreground">Revisar manualmente</span>}
+                      </div>
+                    )}
                   </td>
                 )}
                 <td className="whitespace-nowrap p-3 text-xs">{fh(p.fecha)}</td>

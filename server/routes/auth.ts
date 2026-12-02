@@ -1,8 +1,10 @@
 import { randomInt } from "node:crypto";
 
 import { Router } from "express";
+import multer from "multer";
 import { z } from "zod";
 
+import { CARATULA_MAX_BYTES, validarClabe } from "../../src/lib/clabe.ts";
 import { evaluarContrasena, PASSWORD_MIN_LENGTH } from "../../src/lib/store.ts";
 import {
   closeSession,
@@ -19,6 +21,7 @@ import {
 import { exec, newId, one, rows, tx } from "../db.ts";
 import { bad, HttpError } from "../http.ts";
 import { huellaCodigo } from "../secretos.ts";
+import { revisarCaratula } from "../services/caratula.ts";
 import { despacharCorreos, encolarCorreos } from "../services/correo.ts";
 
 export const authRouter = Router();
@@ -150,12 +153,26 @@ authRouter.get("/prealtas/sociedades", async (_req, res) => {
   res.json(await rows<{ nombre: string }>("SELECT nombre FROM sociedades ORDER BY id"));
 });
 
-authRouter.post("/prealtas", async (req, res) => {
+// multipart/form-data: campos de texto + `caratula` (carátula del Estado de Cuenta, obligatoria: valida la CLABE).
+const uploadCaratula = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: CARATULA_MAX_BYTES, files: 1 },
+});
+
+authRouter.post("/prealtas", uploadCaratula.single("caratula"), async (req, res) => {
   limitarPreregistros(req.ip ?? "desconocida");
   const f = preregistroSchema.parse(req.body);
   const reglas = evaluarContrasena(f.password, { correo: f.correo, nombre: f.nombre });
   if (!reglas.longitud) throw bad(`La contraseña debe tener al menos ${PASSWORD_MIN_LENGTH} caracteres.`);
   if (!reglas.noComun) throw bad("La contraseña es demasiado común o fácil de adivinar.");
+
+  // Validación bancaria obligatoria: CLABE con dígito verificador + carátula del Estado de Cuenta.
+  const clabe = validarClabe(f.clabe);
+  if (!clabe.ok) throw bad(clabe.error);
+  const banco = clabe.banco ?? f.banco;
+  if (!banco) throw bad("Captura el nombre de tu banco.");
+  const archivo = req.file;
+  const revision = await revisarCaratula(archivo, clabe.clabe);
 
   const sociedad = await one<{ nombre: string }>("SELECT nombre FROM sociedades WHERE nombre = ?", [f.sociedad]);
   if (!sociedad) throw bad("La sociedad seleccionada no existe.");
@@ -180,9 +197,14 @@ authRouter.post("/prealtas", async (req, res) => {
       c,
     );
     await exec(
-      `INSERT INTO prealtas (id, nombre, correo, rfc, banco, cuenta, clabe, sociedad, password, status, usuario_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'acceso_otorgado', ?)`,
-      [prealtaId, f.nombre, f.correo, f.rfc, f.banco, f.cuenta, f.clabe, sociedad.nombre, hash, usuarioId],
+      `INSERT INTO prealtas (id, nombre, correo, rfc, banco, cuenta, clabe, sociedad, password, status, usuario_id, clabe_en_caratula)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'acceso_otorgado', ?, ?)`,
+      [prealtaId, f.nombre, f.correo, f.rfc, banco, f.cuenta, clabe.clabe, sociedad.nombre, hash, usuarioId, revision.clabeEnCaratula],
+      c,
+    );
+    await exec(
+      "INSERT INTO prealta_archivos (prealta_id, nombre, mime, tamano, contenido) VALUES (?, ?, ?, ?, ?)",
+      [prealtaId, archivo!.originalname.slice(0, 200), revision.mime, archivo!.size, archivo!.buffer],
       c,
     );
     const finanzas = await rows<{ id: string; correo: string }>(
@@ -207,9 +229,10 @@ authRouter.post("/prealtas", async (req, res) => {
         `Correo: ${f.correo}`,
         `RFC: ${f.rfc}`,
         `Sociedad: ${sociedad.nombre}`,
-        `Banco: ${f.banco || "—"}`,
+        `Banco: ${banco}`,
         `Cuenta: ${enmascarar(f.cuenta)}`,
-        `CLABE: ${enmascarar(f.clabe)}`,
+        `CLABE: ${enmascarar(clabe.clabe)}`,
+        `Carátula del Estado de Cuenta: ${revision.clabeEnCaratula === "coincide" ? "la CLABE coincide con la carátula" : revision.clabeEnCaratula === "no_encontrada" ? "ATENCIÓN: la CLABE no aparece en la carátula" : "adjunta (revisar manualmente)"}`,
         "",
         'La cuenta ya puede entrar al portal, pero está "No Autorizado para Viajar" y no podrá crear solicitudes.',
         "Entra a Pre-Registros para asignarle su jefe inmediato; el jefe será quien la habilite para viajar.",
@@ -219,11 +242,5 @@ authRouter.post("/prealtas", async (req, res) => {
   }, usuarioId);
   contarPreregistro(req.ip ?? "desconocida");
   despacharCorreos(pendientes); // después del commit: un fallo de SMTP no impide el registro
-  res.status(201).json({ ok: true });
+  res.status(201).json({ ok: true, clabe_en_caratula: revision.clabeEnCaratula });
 });
-
-export async function listPrealtas() {
-  return rows(
-    "SELECT id, nombre, correo, rfc, banco, cuenta, clabe, sociedad, status, created_at FROM prealtas ORDER BY created_at DESC",
-  );
-}

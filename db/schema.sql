@@ -40,10 +40,10 @@ DROP PROCEDURE IF EXISTS sp_reactivar_convenio;
 DROP PROCEDURE IF EXISTS sp_gasto_por_concepto;
 DROP PROCEDURE IF EXISTS sp_validar_presupuesto;
 
-DROP TABLE IF EXISTS pagos_hotel, contabilizaciones, factura_desglose, deposito_archivos, depositos_sobrante, presupuestos,
+DROP TABLE IF EXISTS documentos, pagos_hotel, contabilizaciones, factura_desglose, deposito_archivos, depositos_sobrante, presupuestos,
   compensaciones, logs, correos, revisiones_monto, convenios, factura_archivos, facturas,
   comprobantes_gasto, notas, autorizaciones, destino_vales, destino_transportes, destino_hoteles,
-  solicitud_destinos, solicitudes, sesiones, reset_codes, prealtas, usuarios, folio_contador,
+  solicitud_destinos, solicitudes, sesiones, reset_codes, prealta_archivos, prealtas, usuarios, folio_contador,
   configuracion, estados_mx, origenes, hoteles, sociedades, departamentos, roles;
 
 -- ───────────────────────────── 2. Tablas ─────────────────────────────
@@ -143,6 +143,22 @@ CREATE TABLE usuarios (
   CONSTRAINT fk_usuarios_depto FOREIGN KEY (departamento_id) REFERENCES departamentos (id) ON DELETE RESTRICT
 ) ENGINE=InnoDB;
 
+CREATE TABLE documentos (
+  id              VARCHAR(40)  NOT NULL,
+  titulo          VARCHAR(150) NOT NULL,
+  categoria       ENUM('manual','politica') NOT NULL,
+  descripcion     VARCHAR(500) NOT NULL DEFAULT '',
+  archivo_nombre  VARCHAR(200) NOT NULL,
+  mime            VARCHAR(100) NOT NULL,
+  tamano          INT          NOT NULL,
+  contenido       LONGBLOB     NOT NULL,
+  subido_por      VARCHAR(40)  NULL,
+  created_at      DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  updated_at      DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (id),
+  CONSTRAINT fk_documentos_usuario FOREIGN KEY (subido_por) REFERENCES usuarios (id) ON DELETE SET NULL
+) ENGINE=InnoDB COMMENT='Políticas y Manuales (autoservicio): todos consultan, gestionar_documentos publica';
+
 CREATE TABLE prealtas (
   id          VARCHAR(40)  NOT NULL,
   nombre      VARCHAR(120) NOT NULL,
@@ -155,10 +171,23 @@ CREATE TABLE prealtas (
   password    VARCHAR(255) NOT NULL COMMENT 'Hash scrypt (scrypt$salt$hash); nunca en claro',
   status      VARCHAR(20)  NOT NULL DEFAULT 'pendiente' COMMENT 'acceso_otorgado: la cuenta se crea al pre-registrarse',
   usuario_id  VARCHAR(40)  NULL COMMENT 'Cuenta creada con este pre-registro',
+  clabe_en_caratula ENUM('coincide','no_encontrada','no_verificable') NULL
+                    COMMENT 'Comparación automática de la CLABE con el texto de la carátula (PDF)',
   created_at  DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   PRIMARY KEY (id),
   KEY ix_prealtas_status (status)
 ) ENGINE=InnoDB;
+
+CREATE TABLE prealta_archivos (
+  prealta_id  VARCHAR(40)  NOT NULL,
+  nombre      VARCHAR(200) NOT NULL,
+  mime        VARCHAR(100) NOT NULL,
+  tamano      INT          NOT NULL,
+  contenido   LONGBLOB     NOT NULL,
+  created_at  DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (prealta_id),
+  CONSTRAINT fk_parch_prealta FOREIGN KEY (prealta_id) REFERENCES prealtas (id) ON DELETE CASCADE
+) ENGINE=InnoDB COMMENT='Carátula del Estado de Cuenta del Pre-Registro (siempre en BD)';
 
 CREATE TABLE reset_codes (
   id          VARCHAR(40) NOT NULL,
@@ -230,7 +259,7 @@ CREATE TABLE destino_hoteles (
   fecha_inicio     DATE          NOT NULL,
   fecha_fin        DATE          NOT NULL,
   monto            DECIMAL(12,2) NOT NULL DEFAULT 0 COMMENT 'Tarifa por noche',
-  manual           TINYINT(1)    NOT NULL DEFAULT 0,
+  `manual`         TINYINT(1)    NOT NULL DEFAULT 0,
   tipo_habitacion  ENUM('sencilla','doble') NOT NULL DEFAULT 'sencilla',
   motivo_cambio    VARCHAR(500)  NULL,
   PRIMARY KEY (id),
@@ -558,8 +587,8 @@ INSERT INTO roles (id, nombre, permisos) VALUES
   (1, 'usuario', '{"solicitar":true,"ver_propio":true,"comprobar":true,"ver_equipo":false,"ver_todo":false,"autorizar_lte5000":false,"autorizar_gt5000":false,"rechazar":false,"subir_comprobantes_viaje":false,"ver_reportes":false,"exportar_reportes":false,"gestionar_usuarios":false,"configurar_permisos":false,"configurar_montos":false}'),
   (2, 'jefe_inmediato', '{"solicitar":true,"ver_propio":true,"comprobar":false,"ver_equipo":true,"ver_todo":false,"autorizar_lte5000":true,"autorizar_gt5000":false,"rechazar":true,"subir_comprobantes_viaje":false,"ver_reportes":true,"exportar_reportes":false,"gestionar_usuarios":false,"configurar_permisos":false,"configurar_montos":false}'),
   (3, 'gestor_vuelos', '{"solicitar":false,"ver_propio":false,"comprobar":true,"ver_equipo":false,"ver_todo":true,"autorizar_lte5000":false,"autorizar_gt5000":false,"rechazar":false,"subir_comprobantes_viaje":true,"ver_reportes":false,"exportar_reportes":false,"gestionar_usuarios":false,"configurar_permisos":false,"configurar_montos":false}'),
-  (4, 'finanzas', '{"compensar_viaje":true,"solicitar":true,"ver_propio":true,"comprobar":false,"ver_equipo":false,"ver_todo":true,"autorizar_lte5000":false,"autorizar_gt5000":true,"rechazar":true,"subir_comprobantes_viaje":false,"ver_reportes":true,"exportar_reportes":true,"gestionar_usuarios":false,"configurar_permisos":false,"configurar_montos":false,"ver_gasto_por_concepto":true,"gestionar_presupuestos":true,"pagos_pendientes":true}'),
-  (5, 'administrador', '{"solicitar":true,"ver_propio":true,"comprobar":true,"ver_equipo":true,"ver_todo":true,"autorizar_lte5000":true,"autorizar_gt5000":true,"rechazar":true,"subir_comprobantes_viaje":true,"ver_reportes":true,"exportar_reportes":true,"gestionar_usuarios":true,"configurar_permisos":true,"configurar_montos":true,"ver_gasto_por_concepto":true,"gestionar_presupuestos":true,"pagos_pendientes":true}'),
+  (4, 'finanzas', '{"compensar_viaje":true,"solicitar":true,"ver_propio":true,"comprobar":false,"ver_equipo":false,"ver_todo":true,"autorizar_lte5000":false,"autorizar_gt5000":true,"rechazar":true,"subir_comprobantes_viaje":false,"ver_reportes":true,"exportar_reportes":true,"gestionar_usuarios":false,"configurar_permisos":false,"configurar_montos":false,"ver_gasto_por_concepto":true,"gestionar_presupuestos":true,"pagos_pendientes":true,"gestionar_preregistros":true}'),
+  (5, 'administrador', '{"solicitar":true,"ver_propio":true,"comprobar":true,"ver_equipo":true,"ver_todo":true,"autorizar_lte5000":true,"autorizar_gt5000":true,"rechazar":true,"subir_comprobantes_viaje":true,"ver_reportes":true,"exportar_reportes":true,"gestionar_usuarios":true,"configurar_permisos":true,"configurar_montos":true,"ver_gasto_por_concepto":true,"gestionar_presupuestos":true,"pagos_pendientes":true,"gestionar_documentos":true,"gestionar_preregistros":true}'),
   (6, 'compras_corporativas', '{"compensar_viaje":true,"validar_comprobacion":true,"revisar_monto_manual":true,"gestionar_convenios":true,"solicitar":true,"ver_propio":true,"comprobar":false,"ver_equipo":false,"ver_todo":true,"autorizar_lte5000":false,"autorizar_gt5000":true,"rechazar":true,"subir_comprobantes_viaje":false,"ver_reportes":true,"exportar_reportes":true,"gestionar_usuarios":false,"configurar_permisos":false,"configurar_montos":false,"ver_gasto_por_concepto":true}');
 
 -- departamentos (los de la columna "Depto o sucursal" de la hoja de pagos a hoteles)
@@ -771,7 +800,7 @@ INSERT INTO solicitud_destinos (id, solicitud_id, estado, fecha_inicio, fecha_fi
   ('dd_s25', '#0070', 'Guanajuato', '2026-11-23', '2026-11-26', 0, 0);
 
 -- hoteles por destino
-INSERT INTO destino_hoteles (id, destino_id, hotel_id, fecha_inicio, fecha_fin, monto, manual, tipo_habitacion, motivo_cambio) VALUES
+INSERT INTO destino_hoteles (id, destino_id, hotel_id, fecha_inicio, fecha_fin, monto, `manual`, tipo_habitacion, motivo_cambio) VALUES
   ('hh_s1', 'dd_s1', NULL, '2026-05-23', '2026-05-28', 620, 0, 'sencilla', NULL),
   ('hh_s2', 'dd_s2', NULL, '2026-05-17', '2026-05-19', 1600, 1, 'sencilla', NULL),
   ('hh_s3', 'dd_s3', NULL, '2026-05-05', '2026-05-07', 600, 1, 'sencilla', NULL),
@@ -1309,7 +1338,8 @@ END$$
 -- Autoriza o rechaza el paso que le corresponda al usuario (jefe o finanzas).
 -- p_decision: 'autorizado' | 'rechazado'. Reglas de estatus.tsx:
 --   · nadie autoriza ni rechaza su propia solicitud;
---   · paso jefe: permiso autorizar_lte5000 y jefe_status = Pendiente (sin importar el monto);
+--   · paso jefe: permiso autorizar_lte5000 y jefe_status = Pendiente (sin importar el monto), y solo lo da
+--     el jefe directo del solicitante (usuarios.jefe_id) o un rol con ver_todo (p. ej. administrador);
 --   · paso finanzas: permiso autorizar_gt5000, monto > umbral_finanzas, jefe ya autorizó;
 --   · la solicitud pasa a Cerrado al completar los pasos requeridos; el rechazo exige nota.
 CREATE PROCEDURE sp_autorizar_solicitud(
@@ -1325,6 +1355,8 @@ BEGIN
   DECLARE v_folio VARCHAR(10);
   DECLARE v_lte TINYINT(1) DEFAULT 0;
   DECLARE v_gt TINYINT(1) DEFAULT 0;
+  DECLARE v_todo TINYINT(1) DEFAULT 0;
+  DECLARE v_jefe_dueno VARCHAR(40) DEFAULT NULL;
   DECLARE v_umbral DECIMAL(12,2) DEFAULT 5000;
   DECLARE v_bloquear TINYINT(1) DEFAULT 0;
   DECLARE v_paso VARCHAR(20) DEFAULT NULL;
@@ -1358,10 +1390,13 @@ BEGIN
     FROM solicitudes WHERE id = p_solicitud_id FOR UPDATE;
 
   SELECT COALESCE(JSON_UNQUOTE(JSON_EXTRACT(r.permisos, '$.autorizar_lte5000')) = 'true', 0),
-         COALESCE(JSON_UNQUOTE(JSON_EXTRACT(r.permisos, '$.autorizar_gt5000')) = 'true', 0)
-    INTO v_lte, v_gt
+         COALESCE(JSON_UNQUOTE(JSON_EXTRACT(r.permisos, '$.autorizar_gt5000')) = 'true', 0),
+         COALESCE(JSON_UNQUOTE(JSON_EXTRACT(r.permisos, '$.ver_todo')) = 'true', 0)
+    INTO v_lte, v_gt, v_todo
     FROM usuarios u JOIN roles r ON r.id = u.rol_id
    WHERE u.id = p_user_id AND u.activo = 1;
+
+  SELECT jefe_id INTO v_jefe_dueno FROM usuarios WHERE id = v_owner;
 
   SELECT COALESCE(CAST(JSON_UNQUOTE(valor) AS DECIMAL(12,2)), 5000) INTO v_umbral
     FROM configuracion WHERE clave = 'umbral_finanzas';
@@ -1380,6 +1415,11 @@ BEGIN
   END IF;
   IF v_paso IS NULL THEN
     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'No tienes un paso de autorización pendiente en esta solicitud.';
+  END IF;
+  -- Alcance: el paso "jefe" solo lo da el jefe directo del solicitante (o un rol con ver_todo).
+  IF v_paso = 'jefe' AND v_todo = 0 AND (v_jefe_dueno IS NULL OR v_jefe_dueno <> p_user_id) THEN
+    SIGNAL SQLSTATE '45000'
+      SET MESSAGE_TEXT = 'Solo el jefe inmediato del solicitante (o un administrador) puede autorizar o rechazar este paso.';
   END IF;
 
   IF p_decision = 'rechazado' AND (p_nota IS NULL OR TRIM(p_nota) = '') THEN
@@ -1690,11 +1730,27 @@ BEGIN
   END IF;
 END$$
 
+-- Usuarios: desactivación lógica (soft delete). Un usuario NUNCA se borra: el historial (solicitudes,
+-- autorizaciones, notas, validaciones, bitácora) depende de su fila. Para dar de baja se pone activo = 0.
+CREATE TRIGGER trg_usuarios_bd BEFORE DELETE ON usuarios FOR EACH ROW
+BEGIN
+  SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT =
+    'Los usuarios no se eliminan para conservar el historial; desactívalo (activo = 0) en su lugar.';
+END$$
+
 -- Usuarios: autorizaciones.user_nombre siempre es el nombre vigente del usuario (se propaga al renombrar).
 -- Al asignarle departamento a quien no tenía, sus folios sin departamento pasan a ese departamento
 -- (para que cuenten en su presupuesto). Un cambio de departamento NO mueve los folios ya registrados.
+-- Al desactivar a un usuario (activo = 0) se cierra su sesión de inmediato; desactivar/reactivar queda en la bitácora.
 CREATE TRIGGER trg_usuarios_au AFTER UPDATE ON usuarios FOR EACH ROW
 BEGIN
+  IF OLD.activo <> NEW.activo THEN
+    IF NEW.activo = 0 THEN
+      DELETE FROM sesiones WHERE user_id = NEW.id;
+    END IF;
+    CALL sp_registrar_log(IF(NEW.activo = 0, 'usuario_desactivado', 'usuario_reactivado'), 'usuario', NEW.id, @ckl_usuario_id,
+      JSON_OBJECT('nombre', NEW.nombre, 'correo', NEW.correo));
+  END IF;
   IF NOT (NEW.nombre <=> OLD.nombre) THEN
     UPDATE autorizaciones SET user_nombre = NEW.nombre WHERE user_id = NEW.id;
   END IF;

@@ -34,6 +34,7 @@ const MODULOS: { key: string; label: string }[] = [
   { key: "gestionar_preregistros", label: "Gestionar Pre-Registros (asignar jefe y recibir avisos)" },
   { key: "configurar_permisos", label: "Configurar permisos" },
   { key: "configurar_montos", label: "Configurar montos" },
+  { key: "gestionar_documentos", label: "Gestionar Políticas y Manuales (publicar y retirar)" },
 ];
 
 function Permisos() {

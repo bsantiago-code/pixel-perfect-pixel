@@ -1,6 +1,7 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { CheckCircle2, Circle, FileCode, FileText, Camera, UploadCloud, X } from "lucide-react";
 import { fmtMoney, type ComprobanteGasto } from "@/lib/store";
+import { extraerUuidCfdi, nombreContieneUuid } from "@/lib/validar-factura";
 
 export type ArchivosComprobante = { xml?: File; pdf?: File };
 
@@ -39,7 +40,27 @@ export function SubirComprobanteDialog({
     }
   };
 
-  const listo = esVales ? !!pdf : !!xml && !!pdf;
+  // UUID (folio fiscal) del XML elegido: el PDF debe llevarlo en su nombre. El servidor lo vuelve a validar.
+  const [uuidXml, setUuidXml] = useState<string | null>(null);
+  useEffect(() => {
+    let vigente = true;
+    setUuidXml(null);
+    if (xml) {
+      xml
+        .text()
+        .then((t) => vigente && setUuidXml(extraerUuidCfdi(t)))
+        .catch(() => undefined);
+    }
+    return () => {
+      vigente = false;
+    };
+  }, [xml]);
+  const desajuste =
+    !esVales && pdf && uuidXml && !nombreContieneUuid(pdf.name, uuidXml)
+      ? `El PDF no corresponde al XML: su nombre debe contener el UUID de la factura (${uuidXml}).`
+      : "";
+
+  const listo = (esVales ? !!pdf : !!xml && !!pdf) && !desajuste;
 
   const subir = async () => {
     if (!listo || enviando) return;
@@ -109,7 +130,8 @@ export function SubirComprobanteDialog({
           ) : (
             <>
               Para que el comprobante cuente debes subir el <b>XML y el PDF juntos</b>. Puedes
-              seleccionar o arrastrar los dos archivos a la vez.
+              seleccionar o arrastrar los dos archivos a la vez. El <b>nombre del PDF debe contener el
+              UUID</b> (folio fiscal) del XML.
             </>
           )}
         </p>
@@ -163,9 +185,9 @@ export function SubirComprobanteDialog({
           )}
         </div>
 
-        {error && (
+        {(error || desajuste) && (
           <p className="text-xs font-medium" style={{ color: "var(--color-primary)" }}>
-            {error}
+            {error || desajuste}
           </p>
         )}
 

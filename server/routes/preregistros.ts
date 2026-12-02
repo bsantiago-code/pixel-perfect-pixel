@@ -16,7 +16,8 @@ type R = Record<string, unknown>;
 
 const BASE = `
   SELECT u.id AS usuario_id, u.nombre, u.correo, u.rfc, u.empresa AS sociedad, u.jefe_id,
-         j.nombre AS jefe_nombre, u.autorizado_viajar, p.banco, p.cuenta, p.clabe, p.created_at
+         j.nombre AS jefe_nombre, u.autorizado_viajar, p.banco, p.cuenta, p.clabe, p.clabe_en_caratula,
+         EXISTS (SELECT 1 FROM prealta_archivos a WHERE a.prealta_id = p.id) AS tiene_caratula, p.created_at
     FROM usuarios u
     JOIN prealtas p ON p.usuario_id = u.id
     LEFT JOIN usuarios j ON j.id = u.jefe_id`;
@@ -47,9 +48,31 @@ preregistrosRouter.get("/preregistros", async (req, res) => {
       fecha: String(r.created_at).replace(" ", "T"),
       // Quién puede habilitar a este usuario: su jefe inmediato o el administrador.
       puede_habilitar: esAdmin(role.nombre) || r.jefe_id === user.id,
-      ...(gestor ? { banco: r.banco ?? "", cuenta: r.cuenta ?? "", clabe: r.clabe ?? "" } : {}),
+      ...(gestor
+        ? {
+            banco: r.banco ?? "",
+            cuenta: r.cuenta ?? "",
+            clabe: r.clabe ?? "",
+            clabe_en_caratula: r.clabe_en_caratula ?? null,
+            tiene_caratula: !!r.tiene_caratula,
+          }
+        : {}),
     })),
   );
+});
+
+// Carátula del Estado de Cuenta que el usuario adjuntó al pre-registrarse (solo Finanzas/admin: trae datos bancarios).
+preregistrosRouter.get("/preregistros/:usuarioId/caratula", requirePerm("gestionar_preregistros"), async (req, res) => {
+  const a = await one<R>(
+    `SELECT a.nombre, a.mime, a.contenido FROM prealta_archivos a JOIN prealtas p ON p.id = a.prealta_id WHERE p.usuario_id = ?`,
+    [req.params.usuarioId],
+  );
+  if (!a) throw notFound("Este Pre-Registro no tiene carátula.");
+  res.setHeader("Content-Type", String(a.mime));
+  res.setHeader("Content-Disposition", `inline; filename*=UTF-8''${encodeURIComponent(String(a.nombre))}`);
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Cache-Control", "private, no-store");
+  res.send(a.contenido as Buffer);
 });
 
 // Candidatos a jefe inmediato (usuarios activos que pueden autorizar solicitudes) para el selector de Finanzas/admin.

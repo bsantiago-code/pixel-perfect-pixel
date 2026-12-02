@@ -7,6 +7,7 @@ import { extraerDesgloseCfdi, type DesgloseCfdi } from "../../src/lib/desglose-c
 import {
   extraerDatosCfdi,
   extraerUuidCfdi,
+  nombreContieneUuid,
   validarContenidoFactura,
   validarFechaFactura,
 } from "../../src/lib/validar-factura.ts";
@@ -194,6 +195,12 @@ comprobacionRouter.post(
         throw bad("El XML no está timbrado ante el SAT (no trae el folio fiscal UUID). No se guardó el comprobante.");
       }
       uuid = leidoUuid;
+      // El PDF debe ser el de este XML: su nombre tiene que contener el UUID (folio fiscal) del timbre.
+      if (pdf && !nombreContieneUuid(pdf.originalname, uuid)) {
+        throw bad(
+          `El PDF "${pdf.originalname}" no corresponde al XML: el nombre del PDF debe contener el UUID de la factura (${uuid}). No se guardó el comprobante.`,
+        );
+      }
       desglose = extraerDesgloseCfdi(text);
       const previo = await xmlYaCargado(uuid);
       if (previo) throw new HttpError(409, mensajeDuplicado(uuid, previo));
@@ -268,7 +275,9 @@ comprobacionRouter.post(
       // Lo que exceda lo solicitado no suma al comprobado (tope = solicitado), pero la factura se guarda completa:
       // ese excedente se decide al "Compensar viaje" (reembolsar o no). Con el concepto ya cubierto, la factura
       // entra solo como gasto excedente (aplica 0). Los Vales no admiten excedente (aún no se captura su importe).
-      if (pendiente <= 0 && (esVales || !(Number(r!.monto_solicitado) > 0))) {
+      // Excepción en Vales: con $0 solicitados se puede comprobar igual (foto/PDF, sin XML ni importe); aplica 0.
+      const vales0 = esVales && !(Number(r!.monto_solicitado) > 0);
+      if (pendiente <= 0 && !vales0 && (esVales || !(Number(r!.monto_solicitado) > 0))) {
         throw new HttpError(409, "Este concepto ya está comprobado por completo.");
       }
       const aplicado = Math.max(0, Math.min(total, pendiente));

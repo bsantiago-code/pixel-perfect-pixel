@@ -27,6 +27,7 @@ export type User = {
   departamento_id?: number | null;
 };
 
+
 export type Sociedad = {
   id: number;
   nombre: string;

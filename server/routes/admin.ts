@@ -10,9 +10,10 @@ import { hashPassword, me, requireAuth, requirePerm, toAuthUser } from "../auth.
 import { exec, newId, one, rows, tx } from "../db.ts";
 import { CLAVES_CUENTAS } from "../../src/lib/sap.ts";
 import { bad, forbidden, HttpError, notFound } from "../http.ts";
+import { esAlcanceEquipo, scopeUsuariosEquipo } from "../scope.ts";
 import { cifrarSecreto } from "../secretos.ts";
 import { almacenActivo, almacenDe, AlmacenError, driverConfigurado } from "../storage/index.ts";
-import { correoOut, hotelOut, logOut, sociedadOut } from "../mappers.ts";
+import { correoOut, hotelOut, logOut, preRegistroOut, sociedadOut } from "../mappers.ts";
 import {
   cargarSmtp,
   CorreoError,
@@ -20,7 +21,6 @@ import {
   limpiarNombre,
   type SmtpCfg,
 } from "../services/correo.ts";
-import { listPrealtas } from "./auth.ts";
 
 export const adminRouter = Router();
 adminRouter.use(requireAuth);
@@ -355,7 +355,18 @@ adminRouter.put("/roles/permisos", requirePerm("configurar_permisos"), async (re
 // ───────── usuarios ─────────
 const COLS = "id, nombre, correo, rfc, rol_id, empresa, jefe_id, activo, initials, autorizado_viajar, departamento_id";
 
-adminRouter.get("/usuarios", async (_req, res) => {
+adminRouter.get("/usuarios", async (req, res) => {
+  const auth = me(req);
+  // Admin/Finanzas/Compras/Gestor (ver_todo) y quien gestiona usuarios ven el directorio completo. El Jefe
+  // Inmediato solo a su equipo (ver scopeUsuariosEquipo); a los demás que aparecen en sus folios
+  // (autorizadores, Compras) se les entrega solo el nombre, sin correo ni RFC.
+  if (esAlcanceEquipo(auth) && !auth.role.permisos.gestionar_usuarios) {
+    const sc = scopeUsuariosEquipo(auth);
+    const list = await rows<R>(`SELECT ${COLS} FROM usuarios u WHERE ${sc.sql} ORDER BY u.nombre`, sc.params);
+    const equipo = (u: R) => u.id === auth.user.id || u.jefe_id === auth.user.id || u.id === auth.user.jefe_id;
+    res.json(list.map((u) => toAuthUser(equipo(u) ? u : { ...u, correo: "", rfc: "", jefe_id: null })));
+    return;
+  }
   const list = await rows<R>(`SELECT ${COLS} FROM usuarios ORDER BY nombre`);
   res.json(list.map(toAuthUser));
 });
@@ -425,12 +436,11 @@ adminRouter.put("/usuarios/:id", requirePerm("gestionar_usuarios"), async (req, 
   res.json(toAuthUser((await one<R>(`SELECT ${COLS} FROM usuarios WHERE id = ?`, [req.params.id]))!));
 });
 
-adminRouter.get("/prealtas", requirePerm("gestionar_usuarios"), async (_req, res) => {
-  res.json(await listPrealtas());
-});
 
 // ───────── bitácora y correos simulados ─────────
-adminRouter.get("/logs", requirePerm("configurar_montos", "ver_reportes", "gestionar_convenios", "gestionar_presupuestos"), async (req, res) => {
+// Solo Configuración (admin), Convenios (Compras) y Presupuestos (Finanzas) la consumen; ver_reportes (Jefe) no la abre porque
+// la bitácora trae movimientos de todos los usuarios.
+adminRouter.get("/logs", requirePerm("configurar_montos", "gestionar_convenios", "gestionar_presupuestos"), async (req, res) => {
   const limit = Math.min(Number(req.query.limit) || 200, 1000);
   const entidad = typeof req.query.entidad === "string" ? req.query.entidad : null;
   const entidadId = typeof req.query.entidad_id === "string" ? req.query.entidad_id : null;

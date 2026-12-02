@@ -5,6 +5,7 @@ import { Eye, EyeOff, ArrowLeft } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { showErrorDialog } from "@/components/ErrorDialog";
 import { api, ApiError, reportApiError } from "@/lib/api";
+import { CARATULA_EXTENSIONES, CARATULA_MAX_BYTES, validarClabe } from "@/lib/clabe";
 import { lista, useApiMutation, useSociedadesPublicas } from "@/lib/queries";
 import { evaluarContrasena, PASSWORD_MIN_LENGTH } from "@/lib/store";
 import cklassLogo from "@/cklass-logo.png";
@@ -40,9 +41,11 @@ function LoginPage() {
         toast.success(`Bienvenido`);
         navigate({ to: "/dashboard" });
       } else {
+        setPass("");
         showErrorDialog("Credenciales incorrectas.");
       }
     } catch (err) {
+      setPass("");
       reportApiError(err);
     }
   };
@@ -159,12 +162,21 @@ function PreAltaForm({ onBack }: { onBack: () => void }) {
     nombre: "", correo: "", rfc: "", banco: "", cuenta: "", clabe: "",
     sociedad: "", password: "", confirm: "",
   });
+  const [caratula, setCaratula] = useState<File | null>(null);
   const set = (k: string, v: string) => setF((s) => ({ ...s, [k]: v }));
   const sociedadSel = f.sociedad || sociedades[0]?.nombre || "";
+  const clabe = validarClabe(f.clabe);
+  // Con CLABE válida de un banco del catálogo, el banco se toma de ella (no se captura).
+  const bancoDeClabe = clabe.ok ? clabe.banco : null;
   const enviar = useApiMutation(
     () => {
+      const fd = new FormData();
       const { confirm: _c, ...resto } = f;
-      return api.post("/prealtas", { ...resto, sociedad: sociedadSel });
+      for (const [k, v] of Object.entries({ ...resto, banco: bancoDeClabe ?? f.banco, sociedad: sociedadSel })) {
+        fd.append(k, v);
+      }
+      fd.append("caratula", caratula!);
+      return api.post("/prealtas", fd);
     },
     {
       onSuccess: () => {
@@ -173,6 +185,20 @@ function PreAltaForm({ onBack }: { onBack: () => void }) {
       },
     },
   );
+
+  const elegirCaratula = (archivo: File | null) => {
+    if (!archivo) return setCaratula(null);
+    const ext = archivo.name.split(".").pop()?.toLowerCase() ?? "";
+    if (!(CARATULA_EXTENSIONES as readonly string[]).includes(ext)) {
+      showErrorDialog("La carátula debe ser un archivo PDF, JPG o PNG.");
+      return setCaratula(null);
+    }
+    if (archivo.size > CARATULA_MAX_BYTES) {
+      showErrorDialog("La carátula no debe pesar más de 5 MB.");
+      return setCaratula(null);
+    }
+    setCaratula(archivo);
+  };
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -187,6 +213,18 @@ function PreAltaForm({ onBack }: { onBack: () => void }) {
     }
     if (!reglas.noComun) {
       showErrorDialog("La contraseña es demasiado común o fácil de adivinar.");
+      return;
+    }
+    if (!clabe.ok) {
+      showErrorDialog(clabe.error);
+      return;
+    }
+    if (!bancoDeClabe && !f.banco.trim()) {
+      showErrorDialog("Captura el nombre de tu banco.");
+      return;
+    }
+    if (!caratula) {
+      showErrorDialog("Adjunta la carátula de tu Estado de Cuenta (PDF, JPG o PNG) para validar tu CLABE.");
       return;
     }
     if (f.password !== f.confirm) {
@@ -206,13 +244,61 @@ function PreAltaForm({ onBack }: { onBack: () => void }) {
       <div className="mt-4 grid grid-cols-2 gap-3">
         {([
           ["nombre", "Nombre *"], ["correo", "Correo *"], ["rfc", "RFC *"],
-          ["banco", "Banco"], ["cuenta", "No. Cuenta"], ["clabe", "CLABE"],
         ] as const).map(([k, l]) => (
           <div key={k}>
             <label className="ckl-label">{l}</label>
-            <input className="ckl-input" value={(f as any)[k]} onChange={(e) => set(k, e.target.value)} />
+            <input className="ckl-input" value={f[k]} onChange={(e) => set(k, e.target.value)} />
           </div>
         ))}
+        <div className="col-span-2 mt-1 border-t pt-3">
+          <p className="text-sm font-semibold">Validación bancaria</p>
+          <p className="text-xs text-muted-foreground">
+            Tus viáticos se depositan a esta cuenta. Adjunta la carátula de tu Estado de Cuenta para validarla.
+          </p>
+        </div>
+        <div className="col-span-2">
+          <label className="ckl-label">CLABE interbancaria *</label>
+          <input
+            className="ckl-input font-mono tracking-wider"
+            inputMode="numeric"
+            autoComplete="off"
+            maxLength={22}
+            placeholder="18 dígitos"
+            value={f.clabe}
+            onChange={(e) => set("clabe", e.target.value)}
+          />
+          {f.clabe.trim() !== "" && (
+            <p className={`mt-1 text-xs ${clabe.ok ? "text-green-700" : "text-destructive"}`}>
+              {clabe.ok ? `CLABE válida${clabe.banco ? ` · ${clabe.banco}` : ""}` : clabe.error}
+            </p>
+          )}
+        </div>
+        <div>
+          <label className="ckl-label">Banco *</label>
+          <input
+            className="ckl-input"
+            value={bancoDeClabe ?? f.banco}
+            readOnly={!!bancoDeClabe}
+            placeholder={clabe.ok ? "Nombre del banco" : "Se llena con la CLABE"}
+            onChange={(e) => set("banco", e.target.value)}
+          />
+        </div>
+        <div>
+          <label className="ckl-label">No. Cuenta</label>
+          <input className="ckl-input" inputMode="numeric" value={f.cuenta} onChange={(e) => set("cuenta", e.target.value)} />
+        </div>
+        <div className="col-span-2">
+          <label className="ckl-label">Carátula del Estado de Cuenta *</label>
+          <input
+            type="file"
+            accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
+            className="ckl-input file:mr-3 file:border-0 file:bg-transparent file:text-sm file:font-medium"
+            onChange={(e) => elegirCaratula(e.target.files?.[0] ?? null)}
+          />
+          <p className="mt-1 text-xs text-muted-foreground">
+            PDF, JPG o PNG, máximo 5 MB. Debe verse tu nombre y la CLABE completa.
+          </p>
+        </div>
         <div className="col-span-2">
           <label className="ckl-label">Sociedad</label>
           <select className="ckl-input" value={sociedadSel} onChange={(e) => set("sociedad", e.target.value)}>
@@ -228,7 +314,9 @@ function PreAltaForm({ onBack }: { onBack: () => void }) {
           <input type="password" className="ckl-input" value={f.confirm} onChange={(e) => set("confirm", e.target.value)} />
         </div>
       </div>
-      <button type="submit" className="ckl-btn-primary mt-5 w-full justify-center" disabled={enviar.isPending}>Crear mi cuenta</button>
+      <button type="submit" disabled={enviar.isPending} className="ckl-btn-primary mt-5 w-full justify-center">
+        {enviar.isPending ? "Enviando…" : "Crear mi cuenta"}
+      </button>
     </form>
   );
 }

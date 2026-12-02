@@ -215,9 +215,13 @@ comprasRouter.post("/revisiones-monto/:id/decidir", requirePerm("revisar_monto_m
 });
 
 // ───────── gasto por concepto (Dashboard y Reportes) ─────────
-comprasRouter.get("/reportes/renglones-gasto", requirePerm("ver_gasto_por_concepto"), async (_req, res) => {
+comprasRouter.get("/reportes/renglones-gasto", requirePerm("ver_gasto_por_concepto"), async (req, res) => {
+  // Mismo alcance que los folios: ver_todo → todo; ver_equipo → propios y de subordinados directos.
+  const alcance = scopeSolicitudes(me(req), false);
   const list = await rows<R>(
-    "SELECT * FROM v_renglones_gasto WHERE categoria IS NOT NULL ORDER BY created_at DESC, folio",
+    `SELECT v.* FROM v_renglones_gasto v JOIN solicitudes s ON s.folio = v.folio
+      WHERE v.categoria IS NOT NULL AND ${alcance.sql} ORDER BY v.created_at DESC, v.folio`,
+    alcance.params,
   );
   res.json(
     list.map((r) => ({

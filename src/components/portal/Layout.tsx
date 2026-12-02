@@ -2,7 +2,7 @@ import { Link, Outlet, useLocation, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import {
   LayoutDashboard, FilePlus2, ListChecks, ReceiptText, BarChart3,
-  Users, ShieldCheck, Settings, Menu, Plus, X, Handshake, UserPlus, PiggyBank, Banknote,
+  Users, ShieldCheck, Settings, Menu, Plus, X, Handshake, UserPlus, PiggyBank, Banknote, BookOpen,
 } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { lista, useBloqueoNuevaSolicitud, usePreregistros, useSolicitudes } from "@/lib/queries";
@@ -42,6 +42,7 @@ export function PortalLayout() {
 
   const items: Item[] = [
     { to: "/dashboard", label: "Dashboard", icon: LayoutDashboard, section: "General" },
+    { to: "/documentos", label: "Políticas y Manuales", icon: BookOpen, section: "General" },
     { to: "/solicitar", label: "Solicitar viáticos", icon: FilePlus2, section: "Viáticos", perm: "solicitar" },
     { to: "/estatus", label: "Estatus", icon: ListChecks, section: "Viáticos", badge: abiertos },
     { to: "/comprobacion", label: "Comprobación", icon: ReceiptText, section: "Viáticos", perm: "comprobar" },
@@ -113,18 +114,6 @@ export function PortalLayout() {
           );
         })}
       </nav>
-      <div className="flex items-center gap-2 border-t p-3" style={{ borderColor: "var(--color-sidebar-border)" }}>
-        <div className="flex h-8 w-8 items-center justify-center rounded-full text-xs font-semibold text-white" style={{ background: "var(--color-primary)" }}>
-          {user.initials}
-        </div>
-        <div className="min-w-0 flex-1">
-          <div className="truncate text-xs font-semibold">{user.nombre}</div>
-          <div className="truncate text-[10px] text-muted-foreground">{role.nombre}</div>
-          {user.autorizado_viajar === false && (
-            <div className="truncate text-[10px] font-semibold" style={{ color: "#B45309" }}>No Autorizado para Viajar</div>
-          )}
-        </div>
-      </div>
     </aside>
   );
 

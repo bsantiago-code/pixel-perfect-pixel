@@ -7,11 +7,12 @@ import {
   type ListasProhibidas,
 } from "../../src/lib/palabras-prohibidas.ts";
 import { hashPassword, me, requireAuth, requirePerm, toAuthUser } from "../auth.ts";
-import { exec, newId, one, rows, tx } from "../db.ts";
+import { exec, newId, one, rows, tx, type Db } from "../db.ts";
 import { bad, forbidden, HttpError, notFound } from "../http.ts";
+import { esAlcanceEquipo, scopeUsuariosEquipo } from "../scope.ts";
 import { cifrarSecreto } from "../secretos.ts";
 import { almacenActivo, almacenDe, AlmacenError, driverConfigurado } from "../storage/index.ts";
-import { correoOut, hotelOut, logOut, sociedadOut } from "../mappers.ts";
+import { correoOut, hotelOut, logOut, preRegistroOut, sociedadOut } from "../mappers.ts";
 import {
   cargarSmtp,
   CorreoError,
@@ -19,7 +20,6 @@ import {
   limpiarNombre,
   type SmtpCfg,
 } from "../services/correo.ts";
-import { listPrealtas } from "./auth.ts";
 
 export const adminRouter = Router();
 adminRouter.use(requireAuth);
@@ -299,7 +299,18 @@ adminRouter.put("/roles/permisos", requirePerm("configurar_permisos"), async (re
 // ───────── usuarios ─────────
 const COLS = "id, nombre, correo, rfc, rol_id, empresa, jefe_id, activo, initials";
 
-adminRouter.get("/usuarios", async (_req, res) => {
+adminRouter.get("/usuarios", async (req, res) => {
+  const auth = me(req);
+  // Admin/Finanzas/Compras/Gestor (ver_todo) y quien gestiona usuarios ven el directorio completo. El Jefe
+  // Inmediato solo a su equipo (ver scopeUsuariosEquipo); a los demás que aparecen en sus folios
+  // (autorizadores, Compras) se les entrega solo el nombre, sin correo ni RFC.
+  if (esAlcanceEquipo(auth) && !auth.role.permisos.gestionar_usuarios) {
+    const sc = scopeUsuariosEquipo(auth);
+    const list = await rows<R>(`SELECT ${COLS} FROM usuarios u WHERE ${sc.sql} ORDER BY u.nombre`, sc.params);
+    const equipo = (u: R) => u.id === auth.user.id || u.jefe_id === auth.user.id || u.id === auth.user.jefe_id;
+    res.json(list.map((u) => toAuthUser(equipo(u) ? u : { ...u, correo: "", rfc: "", jefe_id: null })));
+    return;
+  }
   const list = await rows<R>(`SELECT ${COLS} FROM usuarios ORDER BY nombre`);
   res.json(list.map(toAuthUser));
 });
@@ -354,12 +365,120 @@ adminRouter.put("/usuarios/:id", requirePerm("gestionar_usuarios"), async (req, 
   res.json(toAuthUser((await one<R>(`SELECT ${COLS} FROM usuarios WHERE id = ?`, [req.params.id]))!));
 });
 
+// ───────── Pre-Registros (alta solicitada desde el login, con carátula del Estado de Cuenta) ─────────
 adminRouter.get("/prealtas", requirePerm("gestionar_usuarios"), async (_req, res) => {
-  res.json(await listPrealtas());
+  const list = await rows<R>(
+    `SELECT p.id, p.nombre, p.correo, p.rfc, p.banco, p.cuenta, p.clabe, p.sociedad, p.status,
+            p.clabe_en_caratula, p.motivo_rechazo, p.usuario_id, p.revisado_por, p.revisado_at, p.created_at,
+            a.nombre AS caratula_nombre, a.mime AS caratula_mime
+       FROM prealtas p LEFT JOIN prealta_archivos a ON a.prealta_id = p.id
+      ORDER BY (p.status = 'pendiente') DESC, p.created_at DESC`,
+  );
+  res.json(list.map(preRegistroOut));
+});
+
+adminRouter.get("/prealtas/:id/caratula", requirePerm("gestionar_usuarios"), async (req, res) => {
+  const a = await one<R>("SELECT nombre, mime, contenido FROM prealta_archivos WHERE prealta_id = ?", [req.params.id]);
+  if (!a) throw notFound("Este Pre-Registro no tiene carátula.");
+  res.setHeader("Content-Type", String(a.mime));
+  res.setHeader("Content-Disposition", `inline; filename*=UTF-8''${encodeURIComponent(String(a.nombre))}`);
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Cache-Control", "private, no-store");
+  res.send(a.contenido as Buffer);
+});
+
+/** Pre-Registro pendiente, bloqueado para la transacción en curso. */
+async function prealtaPendiente(c: Db, id: string) {
+  const p = await one<R>("SELECT * FROM prealtas WHERE id = ? FOR UPDATE", [id], c);
+  if (!p) throw notFound("El Pre-Registro no existe.");
+  if (p.status !== "pendiente") throw new HttpError(409, "Este Pre-Registro ya fue revisado.");
+  return p;
+}
+
+adminRouter.post("/prealtas/:id/aprobar", requirePerm("gestionar_usuarios"), async (req, res) => {
+  const b = z
+    .object({
+      rfc: z.string().trim().min(1, "Captura el RFC."),
+      rol_id: z.number().int(),
+      empresa: z.string().trim().min(1, "Selecciona la sociedad."),
+      jefe_id: z.string().nullable().optional(),
+      initials: z.string().trim().default(""),
+      clabe_confirmada: z.boolean().default(false),
+    })
+    .parse(req.body);
+  if (b.clabe_confirmada !== true) throw bad("Confirma que la CLABE coincide con la carátula del Estado de Cuenta.");
+  const auth = me(req);
+  if ((await esAdminRol(b.rol_id)) && auth.role.nombre !== "administrador") {
+    throw forbidden("Solo un administrador puede asignar el rol de administrador.");
+  }
+  const rfc = b.rfc.toUpperCase();
+  const usuarioId = await tx(async (c) => {
+    const p = await prealtaPendiente(c, String(req.params.id));
+    if (await one("SELECT 1 FROM usuarios WHERE correo = ?", [p.correo], c)) {
+      throw new HttpError(409, `Ya existe un usuario con el correo ${String(p.correo)}.`);
+    }
+    if (await one("SELECT 1 FROM usuarios WHERE rfc = ?", [rfc], c)) {
+      throw new HttpError(409, `Ya existe un usuario con el RFC ${rfc}.`);
+    }
+    const id = newId("u_");
+    const iniciales =
+      b.initials ||
+      String(p.nombre)
+        .split(/\s+/)
+        .filter(Boolean)
+        .slice(0, 2)
+        .map((s) => s[0]!.toUpperCase())
+        .join("");
+    // La contraseña ya viene como hash scrypt desde el Pre-Registro: se copia tal cual.
+    await exec(
+      `INSERT INTO usuarios (id, nombre, correo, password, rfc, rol_id, empresa, jefe_id, activo, initials)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
+      [id, p.nombre, p.correo, p.password, rfc, b.rol_id, b.empresa, b.jefe_id || null, iniciales.slice(0, 4)],
+      c,
+    );
+    await exec(
+      `UPDATE prealtas SET status = 'aprobado', usuario_id = ?, rfc = ?, revisado_por = ?, revisado_at = NOW(3)
+        WHERE id = ?`,
+      [id, rfc, auth.user.id, p.id],
+      c,
+    );
+    await c.query("CALL sp_registrar_log(?, ?, ?, ?, ?)", [
+      "prealta_aprobada", "prealta", p.id, auth.user.id,
+      JSON.stringify({
+        usuario_id: id, nombre: p.nombre, correo: p.correo, clabe: p.clabe, banco: p.banco,
+        clabe_en_caratula: p.clabe_en_caratula,
+      }),
+    ]);
+    return id;
+  }, auth.user.id);
+  res.json({ ok: true, usuario_id: usuarioId });
+});
+
+adminRouter.post("/prealtas/:id/rechazar", requirePerm("gestionar_usuarios"), async (req, res) => {
+  const { motivo } = z
+    .object({ motivo: z.string().trim().min(1, "Escribe el motivo del rechazo.").max(500) })
+    .parse(req.body);
+  const auth = me(req);
+  await tx(async (c) => {
+    const p = await prealtaPendiente(c, String(req.params.id));
+    await exec(
+      `UPDATE prealtas SET status = 'rechazado', motivo_rechazo = ?, revisado_por = ?, revisado_at = NOW(3)
+        WHERE id = ?`,
+      [motivo, auth.user.id, p.id],
+      c,
+    );
+    await c.query("CALL sp_registrar_log(?, ?, ?, ?, ?)", [
+      "prealta_rechazada", "prealta", p.id, auth.user.id,
+      JSON.stringify({ nombre: p.nombre, correo: p.correo, motivo }),
+    ]);
+  }, auth.user.id);
+  res.json({ ok: true });
 });
 
 // ───────── bitácora y correos simulados ─────────
-adminRouter.get("/logs", requirePerm("configurar_montos", "ver_reportes", "gestionar_convenios"), async (req, res) => {
+// Solo Configuración (admin) y Convenios (Compras) la consumen: ver_reportes (Jefe, Finanzas) no la abre porque
+// la bitácora trae movimientos de todos los usuarios.
+adminRouter.get("/logs", requirePerm("configurar_montos", "gestionar_convenios"), async (req, res) => {
   const limit = Math.min(Number(req.query.limit) || 200, 1000);
   const entidad = typeof req.query.entidad === "string" ? req.query.entidad : null;
   const entidadId = typeof req.query.entidad_id === "string" ? req.query.entidad_id : null;

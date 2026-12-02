@@ -9,6 +9,7 @@ import { adminRouter } from "./routes/admin.ts";
 import { authRouter } from "./routes/auth.ts";
 import { comprobacionRouter } from "./routes/comprobacion.ts";
 import { comprasRouter } from "./routes/compras.ts";
+import { documentosRouter } from "./routes/documentos.ts";
 import { compensacionesRouter } from "./routes/compensaciones.ts";
 import { solicitudesRouter } from "./routes/solicitudes.ts";
 import { cifrarSecretosPendientes, exigirLlave } from "./seguridad.ts";
@@ -30,6 +31,7 @@ app.use("/api", adminRouter);
 app.use("/api", solicitudesRouter);
 app.use("/api", comprobacionRouter);
 app.use("/api", comprasRouter);
+app.use("/api", documentosRouter);
 app.use("/api", compensacionesRouter);
 
 app.use("/api", () => {

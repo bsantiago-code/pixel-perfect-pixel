@@ -4,8 +4,9 @@ import { Edit2, Plus, UserCog } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/lib/auth";
 import { api } from "@/lib/api";
-import { lista, useApiMutation, useRoles, useUsuarios } from "@/lib/queries";
+import { lista, useApiMutation, usePreRegistros, useRoles, useUsuarios } from "@/lib/queries";
 import { showErrorDialog } from "@/components/ErrorDialog";
+import { PreRegistros } from "@/components/portal/PreRegistros";
 import { Paginacion, usePaginacion } from "@/components/portal/Paginacion";
 import type { Role, User } from "@/lib/store";
 import { Modal } from "./_portal.solicitar";
@@ -35,6 +36,10 @@ function Usuarios() {
   const [edit, setEdit] = useState<User | null>(null);
   const [creating, setCreating] = useState(false);
   const { visibles: paginaUsuarios, paginacion } = usePaginacion(users);
+  const puedeGestionar = hasPerm("gestionar_usuarios");
+  const preRegistros = lista(usePreRegistros(puedeGestionar).data);
+  const pendientes = preRegistros.filter((p) => p.status === "pendiente").length;
+  const [tab, setTab] = useState<"usuarios" | "prealtas">("usuarios");
 
   const crear = useApiMutation((u: User) => api.post("/usuarios", u), {
     onSuccess: () => {
@@ -89,14 +94,42 @@ function Usuarios() {
     }
   };
 
+  const pestanas = [
+    { id: "usuarios" as const, label: "Usuarios", n: null },
+    { id: "prealtas" as const, label: "Pre-Registros", n: pendientes || null },
+  ];
+
   return (
     <div className="space-y-4">
-      <div className="flex justify-end">
-        <button onClick={() => { setCreating(true); setEdit({ id: "", nombre: "", correo: "", password: "", rfc: "", rol_id: 1, empresa: "WATA GROUP", jefe_id: null, activo: true, initials: "" }); }} className="ckl-btn-primary">
-          <Plus size={14} /> Nuevo usuario
-        </button>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="inline-flex rounded-md border bg-card p-0.5" role="tablist">
+          {pestanas.map((t) => (
+            <button
+              key={t.id}
+              role="tab"
+              aria-selected={tab === t.id}
+              onClick={() => setTab(t.id)}
+              className={`flex items-center gap-1.5 rounded px-3 py-1.5 text-sm ${tab === t.id ? "bg-secondary font-medium" : "text-muted-foreground hover:text-foreground"}`}
+            >
+              {t.label}
+              {t.n && (
+                <span className="rounded-full px-1.5 text-[11px] font-semibold text-white" style={{ background: "var(--color-primary)" }}>
+                  {t.n}
+                </span>
+              )}
+            </button>
+          ))}
+        </div>
+        {tab === "usuarios" && (
+          <button onClick={() => { setCreating(true); setEdit({ id: "", nombre: "", correo: "", password: "", rfc: "", rol_id: 1, empresa: "WATA GROUP", jefe_id: null, activo: true, initials: "" }); }} className="ckl-btn-primary">
+            <Plus size={14} /> Nuevo usuario
+          </button>
+        )}
       </div>
 
+      {tab === "prealtas" ? (
+        <PreRegistros preRegistros={preRegistros} roles={roles} users={users} soyAdmin={soyAdmin} />
+      ) : (
       <div className="ckl-card overflow-hidden">
         {/* Móvil (< 768 px): tarjetas apiladas en lugar de tabla de 7 columnas. */}
         <ul className="divide-y md:hidden">
@@ -188,6 +221,7 @@ function Usuarios() {
         </div>
         <Paginacion {...paginacion} className="border-t px-3" />
       </div>
+      )}
 
       {edit && <UserModal user={edit} roles={roles} users={users} onClose={() => { setEdit(null); setCreating(false); }} onSave={save} />}
     </div>

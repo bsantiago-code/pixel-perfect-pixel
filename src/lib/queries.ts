@@ -14,6 +14,7 @@ import type {
   Factura,
   Hotel,
   LogEvento,
+  PreRegistro,
   RenglonGasto,
   RevisionMontoManual,
   Role,
@@ -215,6 +216,9 @@ export type Almacenamiento = {
 export const useAlmacenamiento = (enabled = true) =>
   useQuery({ queryKey: ["almacenamiento"], queryFn: () => api.get<Almacenamiento>("/almacenamiento"), enabled });
 
+export const usePreRegistros = (enabled = true) =>
+  useQuery({ queryKey: ["prealtas"], queryFn: () => api.get<PreRegistro[]>("/prealtas"), enabled });
+
 export const useCorreos = (enabled = true) =>
   useQuery({ queryKey: ["correos"], queryFn: () => api.get<CorreoSimulado[]>("/correos"), enabled });
 
@@ -241,3 +245,20 @@ export function useApiMutation<TVars = void, TRes = unknown>(
     },
   });
 }
+
+// ───────── Políticas y Manuales ─────────
+export type Documento = {
+  id: string;
+  titulo: string;
+  categoria: "manual" | "politica";
+  descripcion: string;
+  archivo_nombre: string;
+  tamano: number;
+  subido_por: string | null;
+  subido_por_nombre: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export const useDocumentos = () =>
+  useQuery({ queryKey: ["documentos"], queryFn: () => api.get<Documento[]>("/documentos") });

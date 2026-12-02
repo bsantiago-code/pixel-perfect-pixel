@@ -92,6 +92,19 @@ export function extraerUuidCfdi(xmlText: string): string | null {
   return null;
 }
 
+/** Solo letras y números en minúsculas: ignora guiones, guiones bajos, espacios y mayúsculas. */
+const soloAlfanumerico = (s: string) => s.normalize("NFC").toLowerCase().replace(/[^a-z0-9]/g, "");
+
+/**
+ * ¿El nombre del archivo (PDF) contiene el UUID del XML? Se compara sin importar mayúsculas ni guiones, así
+ * "A1B2C3D4-…-123456789ABC.pdf", "factura_a1b2c3d4e5f6….pdf" o el UUID con guiones bajos coinciden. Sirve para
+ * comprobar que el PDF cargado es la representación impresa del XML asociado.
+ */
+export function nombreContieneUuid(nombreArchivo: string, uuid: string): boolean {
+  const u = soloAlfanumerico(uuid);
+  return u.length > 0 && soloAlfanumerico(nombreArchivo).includes(u);
+}
+
 // ───────── coincidencia de palabras ─────────
 const escapar = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 

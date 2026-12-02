@@ -31,6 +31,7 @@ const MODULOS: { key: string; label: string }[] = [
   { key: "gestionar_usuarios", label: "Gestionar usuarios" },
   { key: "configurar_permisos", label: "Configurar permisos" },
   { key: "configurar_montos", label: "Configurar montos" },
+  { key: "gestionar_documentos", label: "Gestionar Políticas y Manuales (publicar y retirar)" },
 ];
 
 function Permisos() {

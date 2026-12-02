@@ -183,6 +183,27 @@ export function logOut(r: R) {
   };
 }
 
+/** Pre-Registro (sin la contraseña ni el contenido de la carátula). */
+export const preRegistroOut = (r: R) => ({
+  id: String(r.id),
+  nombre: String(r.nombre),
+  correo: String(r.correo),
+  rfc: String(r.rfc ?? ""),
+  banco: String(r.banco ?? ""),
+  cuenta: String(r.cuenta ?? ""),
+  clabe: String(r.clabe ?? ""),
+  sociedad: String(r.sociedad ?? ""),
+  status: String(r.status),
+  clabe_en_caratula: (r.clabe_en_caratula as string | null) ?? null,
+  caratula_nombre: (r.caratula_nombre as string | null) ?? null,
+  caratula_mime: (r.caratula_mime as string | null) ?? null,
+  motivo_rechazo: (r.motivo_rechazo as string | null) ?? null,
+  usuario_id: (r.usuario_id as string | null) ?? null,
+  revisado_por: (r.revisado_por as string | null) ?? null,
+  revisado_at: iso(r.revisado_at) ?? null,
+  created_at: iso(r.created_at) ?? "",
+});
+
 export const correoOut = (r: R) => ({
   id: r.id,
   fecha: iso(r.fecha),

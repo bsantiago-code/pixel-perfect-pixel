@@ -1,8 +1,10 @@
 import { randomInt } from "node:crypto";
 
 import { Router } from "express";
+import multer from "multer";
 import { z } from "zod";
 
+import { CARATULA_MAX_BYTES, validarClabe } from "../../src/lib/clabe.ts";
 import { evaluarContrasena, PASSWORD_MIN_LENGTH } from "../../src/lib/store.ts";
 import {
   closeSession,
@@ -16,9 +18,10 @@ import {
   toAuthUser,
   verifyPassword,
 } from "../auth.ts";
-import { exec, newId, one, rows } from "../db.ts";
+import { exec, newId, one, tx } from "../db.ts";
 import { bad, HttpError } from "../http.ts";
 import { huellaCodigo } from "../secretos.ts";
+import { revisarCaratula } from "../services/caratula.ts";
 
 export const authRouter = Router();
 
@@ -96,30 +99,62 @@ authRouter.post("/auth/reset/confirmar", async (req, res) => {
   res.json({ ok: true });
 });
 
-// Pre-registro público (el administrador lo revisa en Usuarios).
-authRouter.post("/prealtas", async (req, res) => {
-  const f = z
-    .object({
-      nombre: z.string().min(1),
-      correo: z.string().min(1),
-      rfc: z.string().optional().default(""),
-      banco: z.string().optional().default(""),
-      cuenta: z.string().optional().default(""),
-      clabe: z.string().optional().default(""),
-      sociedad: z.string().optional().default(""),
-      password: z.string().min(1),
-    })
-    .parse(req.body);
-  await exec(
-    `INSERT INTO prealtas (id, nombre, correo, rfc, banco, cuenta, clabe, sociedad, password, status)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pendiente')`,
-    [newId("pa_"), f.nombre, f.correo, f.rfc, f.banco, f.cuenta, f.clabe, f.sociedad, await hashPassword(f.password)],
-  );
-  res.status(201).json({ ok: true });
+// Pre-registro público (el administrador lo revisa en Usuarios → Pre-Registros).
+// multipart/form-data: campos de texto + `caratula` (carátula del Estado de Cuenta, obligatoria).
+const uploadCaratula = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: CARATULA_MAX_BYTES, files: 1 },
 });
 
-export async function listPrealtas() {
-  return rows(
-    "SELECT id, nombre, correo, rfc, banco, cuenta, clabe, sociedad, status, created_at FROM prealtas ORDER BY created_at DESC",
+authRouter.post("/prealtas", uploadCaratula.single("caratula"), async (req, res) => {
+  const f = z
+    .object({
+      nombre: z.string().trim().min(1, "Captura tu nombre."),
+      correo: z.string().trim().min(1, "Captura tu correo."),
+      rfc: z.string().trim().optional().default(""),
+      banco: z.string().trim().optional().default(""),
+      cuenta: z.string().trim().optional().default(""),
+      clabe: z.string().optional().default(""),
+      sociedad: z.string().optional().default(""),
+      password: z.string().min(1, "Captura una contraseña."),
+    })
+    .parse(req.body ?? {});
+
+  const clabe = validarClabe(f.clabe);
+  if (!clabe.ok) throw bad(clabe.error);
+  const banco = clabe.banco ?? f.banco;
+  if (!banco) throw bad("Captura el nombre de tu banco.");
+
+  const existente = await one(
+    `SELECT 'usuario' AS origen FROM usuarios WHERE correo = ?
+     UNION ALL SELECT 'prealta' FROM prealtas WHERE correo = ? AND status = 'pendiente' LIMIT 1`,
+    [f.correo, f.correo],
   );
-}
+  if (existente) {
+    throw new HttpError(
+      409,
+      existente.origen === "usuario"
+        ? "Ya existe una cuenta con ese correo. Inicia sesión o recupera tu contraseña."
+        : "Ya hay un Pre-Registro pendiente con ese correo; espera a que el administrador lo revise.",
+    );
+  }
+
+  const archivo = req.file;
+  const revision = await revisarCaratula(archivo, clabe.clabe);
+  const hash = await hashPassword(f.password);
+  const id = newId("pa_");
+  await tx(async (c) => {
+    await exec(
+      `INSERT INTO prealtas (id, nombre, correo, rfc, banco, cuenta, clabe, sociedad, password, status, clabe_en_caratula)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pendiente', ?)`,
+      [id, f.nombre, f.correo, f.rfc.toUpperCase(), banco, f.cuenta, clabe.clabe, f.sociedad, hash, revision.clabeEnCaratula],
+      c,
+    );
+    await exec(
+      "INSERT INTO prealta_archivos (prealta_id, nombre, mime, tamano, contenido) VALUES (?, ?, ?, ?, ?)",
+      [id, archivo!.originalname.slice(0, 200), revision.mime, archivo!.size, archivo!.buffer],
+      c,
+    );
+  });
+  res.status(201).json({ ok: true, clabe_en_caratula: revision.clabeEnCaratula });
+});

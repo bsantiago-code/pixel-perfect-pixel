@@ -227,7 +227,7 @@ export async function guardarSolicitud(auth: Auth, editId: string | null, raw: u
         const motivoCambio = cambia ? h.motivo_cambio?.trim() || null : null;
         const hId = h.id && !(await one("SELECT 1 FROM destino_hoteles WHERE id = ?", [h.id], c)) ? h.id : newId("hh_");
         await exec(
-          `INSERT INTO destino_hoteles (id, destino_id, hotel_id, fecha_inicio, fecha_fin, monto, manual, tipo_habitacion, motivo_cambio)
+          `INSERT INTO destino_hoteles (id, destino_id, hotel_id, fecha_inicio, fecha_fin, monto, \`manual\`, tipo_habitacion, motivo_cambio)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [hId, dId, h.hotel_id || null, h.fecha_inicio, h.fecha_fin, h.monto, h.manual, h.tipo_habitacion ?? "sencilla", motivoCambio],
           c,

@@ -23,6 +23,28 @@ export type User = {
   initials: string;
 };
 
+/** Pre-Registro enviado desde el login; el admin lo aprueba (crea el usuario) o lo rechaza. */
+export type PreRegistro = {
+  id: string;
+  nombre: string;
+  correo: string;
+  rfc: string;
+  banco: string;
+  cuenta: string;
+  clabe: string;
+  sociedad: string;
+  status: "pendiente" | "aprobado" | "rechazado";
+  /** Comparación automática de la CLABE con el texto de la carátula (null en registros antiguos). */
+  clabe_en_caratula: "coincide" | "no_encontrada" | "no_verificable" | null;
+  caratula_nombre: string | null;
+  caratula_mime: string | null;
+  motivo_rechazo: string | null;
+  usuario_id: string | null;
+  revisado_por: string | null;
+  revisado_at: string | null; // ISO
+  created_at: string; // ISO
+};
+
 export type Sociedad = {
   id: number;
   nombre: string;

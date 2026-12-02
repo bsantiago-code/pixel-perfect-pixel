@@ -17,6 +17,7 @@ import { Route as PortalSolicitarRouteImport } from './routes/_portal.solicitar'
 import { Route as PortalReportesRouteImport } from './routes/_portal.reportes'
 import { Route as PortalPermisosRouteImport } from './routes/_portal.permisos'
 import { Route as PortalEstatusRouteImport } from './routes/_portal.estatus'
+import { Route as PortalDocumentosRouteImport } from './routes/_portal.documentos'
 import { Route as PortalDashboardRouteImport } from './routes/_portal.dashboard'
 import { Route as PortalConveniosRouteImport } from './routes/_portal.convenios'
 import { Route as PortalConfiguracionRouteImport } from './routes/_portal.configuracion'
@@ -61,6 +62,11 @@ const PortalEstatusRoute = PortalEstatusRouteImport.update({
   path: '/estatus',
   getParentRoute: () => PortalRoute,
 } as any)
+const PortalDocumentosRoute = PortalDocumentosRouteImport.update({
+  id: '/documentos',
+  path: '/documentos',
+  getParentRoute: () => PortalRoute,
+} as any)
 const PortalDashboardRoute = PortalDashboardRouteImport.update({
   id: '/dashboard',
   path: '/dashboard',
@@ -89,6 +95,7 @@ export interface FileRoutesByFullPath {
   '/configuracion': typeof PortalConfiguracionRoute
   '/convenios': typeof PortalConveniosRoute
   '/dashboard': typeof PortalDashboardRoute
+  '/documentos': typeof PortalDocumentosRoute
   '/estatus': typeof PortalEstatusRoute
   '/permisos': typeof PortalPermisosRoute
   '/reportes': typeof PortalReportesRoute
@@ -102,6 +109,7 @@ export interface FileRoutesByTo {
   '/configuracion': typeof PortalConfiguracionRoute
   '/convenios': typeof PortalConveniosRoute
   '/dashboard': typeof PortalDashboardRoute
+  '/documentos': typeof PortalDocumentosRoute
   '/estatus': typeof PortalEstatusRoute
   '/permisos': typeof PortalPermisosRoute
   '/reportes': typeof PortalReportesRoute
@@ -117,6 +125,7 @@ export interface FileRoutesById {
   '/_portal/configuracion': typeof PortalConfiguracionRoute
   '/_portal/convenios': typeof PortalConveniosRoute
   '/_portal/dashboard': typeof PortalDashboardRoute
+  '/_portal/documentos': typeof PortalDocumentosRoute
   '/_portal/estatus': typeof PortalEstatusRoute
   '/_portal/permisos': typeof PortalPermisosRoute
   '/_portal/reportes': typeof PortalReportesRoute
@@ -132,6 +141,7 @@ export interface FileRouteTypes {
     | '/configuracion'
     | '/convenios'
     | '/dashboard'
+    | '/documentos'
     | '/estatus'
     | '/permisos'
     | '/reportes'
@@ -145,6 +155,7 @@ export interface FileRouteTypes {
     | '/configuracion'
     | '/convenios'
     | '/dashboard'
+    | '/documentos'
     | '/estatus'
     | '/permisos'
     | '/reportes'
@@ -159,6 +170,7 @@ export interface FileRouteTypes {
     | '/_portal/configuracion'
     | '/_portal/convenios'
     | '/_portal/dashboard'
+    | '/_portal/documentos'
     | '/_portal/estatus'
     | '/_portal/permisos'
     | '/_portal/reportes'
@@ -230,6 +242,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PortalEstatusRouteImport
       parentRoute: typeof PortalRoute
     }
+    '/_portal/documentos': {
+      id: '/_portal/documentos'
+      path: '/documentos'
+      fullPath: '/documentos'
+      preLoaderRoute: typeof PortalDocumentosRouteImport
+      parentRoute: typeof PortalRoute
+    }
     '/_portal/dashboard': {
       id: '/_portal/dashboard'
       path: '/dashboard'
@@ -266,6 +285,7 @@ interface PortalRouteChildren {
   PortalConfiguracionRoute: typeof PortalConfiguracionRoute
   PortalConveniosRoute: typeof PortalConveniosRoute
   PortalDashboardRoute: typeof PortalDashboardRoute
+  PortalDocumentosRoute: typeof PortalDocumentosRoute
   PortalEstatusRoute: typeof PortalEstatusRoute
   PortalPermisosRoute: typeof PortalPermisosRoute
   PortalReportesRoute: typeof PortalReportesRoute
@@ -278,6 +298,7 @@ const PortalRouteChildren: PortalRouteChildren = {
   PortalConfiguracionRoute: PortalConfiguracionRoute,
   PortalConveniosRoute: PortalConveniosRoute,
   PortalDashboardRoute: PortalDashboardRoute,
+  PortalDocumentosRoute: PortalDocumentosRoute,
   PortalEstatusRoute: PortalEstatusRoute,
   PortalPermisosRoute: PortalPermisosRoute,
   PortalReportesRoute: PortalReportesRoute,

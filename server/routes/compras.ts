@@ -190,7 +190,7 @@ comprasRouter.get("/revisiones-monto", async (req, res) => {
   const list = revisor
     ? await rows<R>("SELECT * FROM revisiones_monto ORDER BY creada_at DESC")
     : await rows<R>(
-        `SELECT r.* FROM revisiones_monto r JOIN solicitudes s ON s.id = r.solicitud_id
+        `SELECT r.* FROM revisiones_monto r JOIN solicitudes s ON s.folio = r.solicitud_id
           WHERE ${alcance.sql} ORDER BY r.creada_at DESC`,
         alcance.params,
       );
@@ -219,7 +219,7 @@ comprasRouter.get("/reportes/renglones-gasto", requirePerm("ver_gasto_por_concep
   // Mismo alcance que los folios: ver_todo → todo; ver_equipo → propios y de subordinados directos.
   const alcance = scopeSolicitudes(me(req), false);
   const list = await rows<R>(
-    `SELECT v.* FROM v_renglones_gasto v JOIN solicitudes s ON s.id = v.solicitud_id
+    `SELECT v.* FROM v_renglones_gasto v JOIN solicitudes s ON s.folio = v.folio
       WHERE v.categoria IS NOT NULL AND ${alcance.sql} ORDER BY v.created_at DESC, v.folio`,
     alcance.params,
   );

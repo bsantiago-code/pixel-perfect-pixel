@@ -6,6 +6,7 @@ import type { PoolConnection } from "mysql2/promise";
 import { tarifaHotel, type TipoHabitacion } from "../../src/lib/store.ts";
 import type { AuthUser } from "../auth.ts";
 import { exec, newId, rows } from "../db.ts";
+import { estadoCorreoActual } from "./correo.ts";
 
 type R = Record<string, unknown>;
 
@@ -67,7 +68,7 @@ export async function crearRevisionesMontoManual(
   solicitante: AuthUser,
 ) {
   const hoteles = await rows<R>("SELECT id, nombre, tarifa_base, tarifa_doble FROM hoteles", [], c);
-  const existentes = await rows<R>("SELECT * FROM revisiones_monto WHERE solicitud_id = ?", [sol.id], c);
+  const existentes = await rows<R>("SELECT * FROM revisiones_monto WHERE solicitud_id = ?", [sol.folio], c);
   const resueltas = existentes.filter((r) => r.estado !== "pendiente");
   const previas = existentes.filter((r) => r.estado === "pendiente");
 
@@ -128,7 +129,7 @@ export async function crearRevisionesMontoManual(
   await exec(
     `DELETE FROM revisiones_monto WHERE solicitud_id = ? AND estado = 'pendiente'
        ${idsConservadas.length ? "AND id NOT IN (?)" : ""}`,
-    idsConservadas.length ? [sol.id, idsConservadas] : [sol.id],
+    idsConservadas.length ? [sol.folio, idsConservadas] : [sol.folio],
     c,
   );
   for (const x of conservadas) await exec("UPDATE revisiones_monto SET motivo = ? WHERE id = ?", [x.motivo, x.id], c);
@@ -138,23 +139,15 @@ export async function crearRevisionesMontoManual(
   await exec(
     `UPDATE revisiones_monto SET vigente = ${idsVigentes.length ? "(id IN (?))" : "0"}
       WHERE solicitud_id = ?`,
-    idsVigentes.length ? [idsVigentes, sol.id] : [sol.id],
+    idsVigentes.length ? [idsVigentes, sol.folio] : [sol.folio],
     c,
   );
 
   const correosPendientes: string[] = [];
   if (!nuevas.length) return correosPendientes;
 
-  const cfg = await rows<R>(
-    "SELECT clave, valor FROM configuracion WHERE clave IN ('notif_email_activo', 'smtp_servidor')",
-    [],
-    c,
-  );
-  const valorCfg = (k: string) => cfg.find((r) => r.clave === k)?.valor;
-  const correoActivo = valorCfg("notif_email_activo") === undefined || String(valorCfg("notif_email_activo")) !== "false";
-  const hayServidor = typeof valorCfg("smtp_servidor") === "string" && String(valorCfg("smtp_servidor")).trim() !== "";
   // omitido: correos desactivados · simulado: sin servidor SMTP · pendiente: se envía al terminar de guardar.
-  const estadoCorreo = !correoActivo ? "omitido" : hayServidor ? "pendiente" : "simulado";
+  const estadoCorreo = await estadoCorreoActual(c);
   const tipoLog = { omitido: "correo_omitido", simulado: "correo_enviado_simulado", pendiente: "correo_en_cola" }[estadoCorreo];
   const destinatarios = await rows<R>(
     `SELECT u.id, u.correo FROM usuarios u JOIN roles r ON r.id = u.rol_id
@@ -169,7 +162,7 @@ export async function crearRevisionesMontoManual(
          hotel_nombre, tipo_habitacion, tarifa_default, monto_manual, motivo, noches, fecha_inicio, fecha_fin,
          creada_at, estado, vigente)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW(3), 'pendiente', 1)`,
-      [n.id, sol.id, sol.folio, solicitante.id, n.destino_estado, n.hotel_stay_id, n.hotel_id, n.hotel_nombre,
+      [n.id, sol.folio, sol.folio, solicitante.id, n.destino_estado, n.hotel_stay_id, n.hotel_id, n.hotel_nombre,
         n.tipo_habitacion, n.tarifa_default, n.monto_manual, n.motivo ?? null, n.noches, n.fecha_inicio, n.fecha_fin],
       c,
     );

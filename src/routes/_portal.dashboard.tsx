@@ -7,6 +7,7 @@ import {
   useCatalogos,
   useUsuarios,
   useComprobantes,
+  useDepositos,
   useConfig,
   lista,
   CONFIG_DEFAULTS,
@@ -174,6 +175,7 @@ function Dashboard() {
   const sociedades = lista(catalogos?.sociedades);
   const users = lista(usuariosData);
   const comprobantesGasto = lista(comprobantesData);
+  const depositos = lista(useDepositos(false).data);
   const mySoc = sociedades.find((s) => s.nombre === user?.empresa);
   const diasComprobacionAtrasada =
     (configData ?? CONFIG_DEFAULTS).dias_comprobacion_atrasada ?? 7;
@@ -182,7 +184,7 @@ function Dashboard() {
   // cuando el total comprobado iguala al total solicitado en todos sus
   // renglones (no basta con que se haya subido el comprobante de viaje).
   const estaComprobado = (solicitudId: string) =>
-    avanceComprobacion(comprobantesGasto, solicitudId).completo;
+    avanceComprobacion(comprobantesGasto, solicitudId, false, depositos).completo;
 
   const now = new Date();
   const inMonth = (d: string) => {
@@ -196,7 +198,7 @@ function Dashboard() {
     atrasados: solicitudesVisiblesEnEstatus.filter(
       (s) =>
         s.estatus === "Cerrado" &&
-        !estaComprobado(s.id) &&
+        !estaComprobado(s.folio) &&
         (Date.now() - new Date(s.created_at).getTime()) / 86400000 > diasComprobacionAtrasada,
     ).length,
     enTiempo: solicitudes.filter((s) => s.estatus === "Cerrado" && s.comprobante_viaje).length,
@@ -361,7 +363,7 @@ function Dashboard() {
                     <td className="p-3 text-xs">{s.destino_resumen}</td>
                     <td className="p-3 text-right font-semibold">{fmtMoney(s.monto_total)}</td>
                     <td className="p-3">
-                      <StatusBadge estatus={s.estatus} comprobado={estaComprobado(s.id)} />
+                      <StatusBadge estatus={s.estatus} comprobado={estaComprobado(s.folio)} />
                     </td>
                   </tr>
                 );

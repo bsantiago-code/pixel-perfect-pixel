@@ -11,6 +11,8 @@ import { comprobacionRouter } from "./routes/comprobacion.ts";
 import { comprasRouter } from "./routes/compras.ts";
 import { documentosRouter } from "./routes/documentos.ts";
 import { compensacionesRouter } from "./routes/compensaciones.ts";
+import { pagosRouter } from "./routes/pagos.ts";
+import { presupuestosRouter } from "./routes/presupuestos.ts";
 import { solicitudesRouter } from "./routes/solicitudes.ts";
 import { cifrarSecretosPendientes, exigirLlave } from "./seguridad.ts";
 import { validarConfigAlmacen } from "./storage/index.ts";
@@ -33,6 +35,8 @@ app.use("/api", comprobacionRouter);
 app.use("/api", comprasRouter);
 app.use("/api", documentosRouter);
 app.use("/api", compensacionesRouter);
+app.use("/api", presupuestosRouter);
+app.use("/api", pagosRouter);
 
 app.use("/api", () => {
   throw new HttpError(404, "Ruta no encontrada.");

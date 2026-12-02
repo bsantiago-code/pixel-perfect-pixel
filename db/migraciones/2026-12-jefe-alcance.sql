@@ -2,17 +2,13 @@
 -- Migración: Alcance del Jefe Inmediato en la autorización                       (MySQL 8.4)
 --
 -- Qué hace:
---   sp_autorizar_solicitud → se recrea igual que en db/schema.sql. Ahora el paso "jefe" solo lo
---   puede autorizar o rechazar el jefe directo del solicitante (usuarios.jefe_id) o un rol con
---   `ver_todo` (p. ej. administrador). Antes lo impedía únicamente la API (exigirAlcance); con
---   esto la regla queda también en la base de datos.
+--   sp_autorizar_solicitud → se recrea igual que en db/schema.sql. El paso "jefe" solo lo puede autorizar o
+--   rechazar el jefe directo del solicitante (usuarios.jefe_id) o un rol con `ver_todo` (p. ej. administrador).
+--   Antes lo impedía únicamente la API (exigirAlcance); ahora la regla también vive en la base de datos.
 --
 -- Es IDEMPOTENTE: se puede ejecutar varias veces; no borra datos.
 -- Úsalo en bases que ya existen (con `npm run db:setup` no hace falta: schema.sql ya lo incluye,
--- pero db:setup BORRA todo).
---
--- Ejecución:
---     mysql -u root -p --default-character-set=utf8mb4 portal_viaticos < db/migraciones/2026-12-jefe-alcance.sql
+-- pero db:setup BORRA todo). Debe correrse DESPUÉS de las migraciones del modelo por folio y de presupuestos.
 -- =====================================================================================
 
 SET NAMES utf8mb4;
@@ -45,6 +41,13 @@ BEGIN
   DECLARE v_umbral DECIMAL(12,2) DEFAULT 5000;
   DECLARE v_bloquear TINYINT(1) DEFAULT 0;
   DECLARE v_paso VARCHAR(20) DEFAULT NULL;
+  DECLARE v_depto INT DEFAULT NULL;
+  DECLARE v_depto_nombre VARCHAR(80) DEFAULT NULL;
+  DECLARE v_fecha DATE;
+  DECLARE v_presupuesto VARCHAR(40) DEFAULT NULL;
+  DECLARE v_disponible DECIMAL(14,2) DEFAULT NULL;
+  DECLARE v_bloquear_pres TINYINT(1) DEFAULT 0;
+  DECLARE v_msg VARCHAR(255);
 
   DECLARE EXIT HANDLER FOR SQLEXCEPTION
   BEGIN
@@ -63,8 +66,8 @@ BEGIN
     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'La solicitud no existe.';
   END IF;
 
-  SELECT user_id, estatus, jefe_status, finanzas_status, monto_total, folio
-    INTO v_owner, v_estatus, v_jefe, v_fin, v_monto, v_folio
+  SELECT user_id, estatus, jefe_status, finanzas_status, monto_total, folio, departamento_id, fecha
+    INTO v_owner, v_estatus, v_jefe, v_fin, v_monto, v_folio, v_depto, v_fecha
     FROM solicitudes WHERE id = p_solicitud_id FOR UPDATE;
 
   SELECT COALESCE(JSON_UNQUOTE(JSON_EXTRACT(r.permisos, '$.autorizar_lte5000')) = 'true', 0),
@@ -109,16 +112,48 @@ BEGIN
     SELECT COALESCE(JSON_UNQUOTE(valor) = 'true', 0) INTO v_bloquear
       FROM configuracion WHERE clave = 'bloquear_folio_monto_hotel';
     IF v_bloquear = 1 AND EXISTS (SELECT 1 FROM revisiones_monto
-                                   WHERE solicitud_id = p_solicitud_id AND vigente = 1
+                                   WHERE solicitud_id = v_folio AND vigente = 1
                                      AND estado IN ('pendiente', 'rechazado')) THEN
       SIGNAL SQLSTATE '45000'
         SET MESSAGE_TEXT = 'Bloqueado: el monto manual de hotel está pendiente o rechazado por Compras.';
     END IF;
   END IF;
 
-  INSERT INTO autorizaciones (id, solicitud_id, rol_autorizador, user_id, status, fecha, nota)
-  VALUES (CONCAT('a_', SUBSTRING(REPLACE(UUID(), '-', ''), 1, 10)), p_solicitud_id,
-          IF(v_paso = 'jefe', 'jefe_inmediato', 'finanzas'), p_user_id, p_decision, CURDATE(),
+  -- La llave de autorizaciones es (folio, usuario): una persona registra una sola decisión por solicitud.
+  IF EXISTS (SELECT 1 FROM autorizaciones WHERE solicitud_id = v_folio AND user_id = p_user_id) THEN
+    SIGNAL SQLSTATE '45000'
+      SET MESSAGE_TEXT = 'Ya registraste una decisión en esta solicitud; el siguiente paso lo debe dar otra persona.';
+  END IF;
+
+  -- Presupuesto del departamento: el folio aún está Abierto, así que no está contado en lo ejercido.
+  -- Si no hay bolsa que cubra la fecha o el disponible no alcanza, se registra en la bitácora y, con el
+  -- parámetro bloquear_autorizacion_sin_presupuesto activo, no se autoriza. Folios sin departamento no aplican.
+  IF p_decision = 'autorizado' AND v_depto IS NOT NULL THEN
+    SELECT nombre INTO v_depto_nombre FROM departamentos WHERE id = v_depto;
+    SELECT id, disponible INTO v_presupuesto, v_disponible
+      FROM v_presupuestos
+     WHERE departamento_id = v_depto AND v_fecha BETWEEN fecha_inicio AND fecha_fin
+     LIMIT 1;
+    IF v_presupuesto IS NULL OR v_disponible < v_monto THEN
+      SELECT COALESCE(JSON_UNQUOTE(valor) = 'true', 0) INTO v_bloquear_pres
+        FROM configuracion WHERE clave = 'bloquear_autorizacion_sin_presupuesto';
+      IF v_bloquear_pres = 1 THEN
+        SET v_msg = IF(v_presupuesto IS NULL,
+          CONCAT('Bloqueado: el departamento ', v_depto_nombre, ' no tiene presupuesto para el ',
+                 DATE_FORMAT(v_fecha, '%d/%m/%Y'), '.'),
+          CONCAT('Bloqueado: el folio ', v_folio, ' ($', FORMAT(v_monto, 0), ') excede el presupuesto disponible de ',
+                 v_depto_nombre, ' ($', FORMAT(v_disponible, 0), ').'));
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = v_msg;
+      END IF;
+      CALL sp_registrar_log('autorizacion_sobre_presupuesto', 'solicitud', p_solicitud_id, p_user_id,
+        JSON_OBJECT('folio', v_folio, 'departamento', v_depto_nombre, 'paso', v_paso, 'monto', v_monto,
+                    'presupuesto_id', v_presupuesto, 'disponible', v_disponible));
+    END IF;
+  END IF;
+
+  INSERT INTO autorizaciones (solicitud_id, rol_autorizador, user_id, user_nombre, status, fecha, nota)
+  VALUES (v_folio, IF(v_paso = 'jefe', 'jefe_inmediato', 'finanzas'), p_user_id,
+          (SELECT nombre FROM usuarios WHERE id = p_user_id), p_decision, CURDATE(),
           COALESCE(IF(p_decision = 'rechazado', p_nota, ''), ''));
 
   IF p_decision = 'rechazado' THEN
@@ -140,6 +175,3 @@ BEGIN
   SELECT * FROM solicitudes WHERE id = p_solicitud_id;
 END$$
 DELIMITER ;
-
--- Verificación rápida:
---   SHOW CREATE PROCEDURE sp_autorizar_solicitud;

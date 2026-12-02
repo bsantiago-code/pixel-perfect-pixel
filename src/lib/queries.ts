@@ -4,17 +4,23 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api, reportApiError } from "./api";
 import { PALABRAS_DEFAULT } from "./palabras-prohibidas";
+import type { PayloadSap } from "./sap";
 import type {
   Autorizacion,
   Compensacion,
   ComprobanteGasto,
+  Deposito,
   ResumenCompensacion,
   Convenio,
   CorreoSimulado,
+  Departamento,
+  DepositoHotel,
   Factura,
+  PagosPendientes,
   Hotel,
   LogEvento,
-  PreRegistro,
+  Presupuesto,
+  PresupuestoFolio,
   RenglonGasto,
   RevisionMontoManual,
   Role,
@@ -56,6 +62,14 @@ export type Config = {
   notif_plataforma_activo: boolean;
   revision_automatica_activo: boolean;
   bloquear_folio_monto_hotel: boolean;
+  sat_validacion_activa: boolean;
+  // Contabilización a SAP al compensar el viaje (apagada por omisión). Las cuentas van por clave: concepto:<Concepto>,
+  // iva_trasladado_16, iva_retenido, contrapartida… (ver CUENTAS_FIJAS en sap.ts).
+  sap_contabilizacion_activa: boolean;
+  sap_modo: "simulado" | "real";
+  sap_cuentas: Record<string, string>;
+  bloquear_autorizacion_sin_presupuesto: boolean;
+  pagos_hotel_desde: string; // yyyy-mm-dd: hospedajes desde esta fecha se pagan por depósito
   palabras_prohibidas_alcohol: string[];
   palabras_prohibidas_tabaco: string[];
   palabras_prohibidas_higiene: string[];
@@ -79,6 +93,12 @@ export const CONFIG_DEFAULTS: Config = {
   notif_plataforma_activo: true,
   revision_automatica_activo: true,
   bloquear_folio_monto_hotel: false,
+  sat_validacion_activa: true,
+  sap_contabilizacion_activa: false,
+  sap_modo: "simulado",
+  sap_cuentas: {},
+  bloquear_autorizacion_sin_presupuesto: false,
+  pagos_hotel_desde: "",
   palabras_prohibidas_alcohol: PALABRAS_DEFAULT.alcohol,
   palabras_prohibidas_tabaco: PALABRAS_DEFAULT.tabaco,
   palabras_prohibidas_higiene: PALABRAS_DEFAULT.higiene,
@@ -111,9 +131,47 @@ export type SolicitudDetalle = {
   solicitud: Solicitud;
   destinos: DestinoApi[];
   autorizaciones: Autorizacion[];
+  // Solo para quien autoriza o administra presupuestos.
+  presupuesto?: PresupuestoFolio;
 };
 
-export type Bloqueo = { mensaje: string | null; folios: string[] };
+export type Bloqueo = { mensaje: string | null; folios: string[]; motivo?: "no_autorizado" | "folios" | null };
+
+/** Cuenta creada desde el Pre-Registro. Los datos bancarios solo llegan a quien tiene gestionar_preregistros. */
+export type Preregistro = {
+  usuario_id: string;
+  nombre: string;
+  correo: string;
+  rfc: string;
+  sociedad: string;
+  jefe_id: string | null;
+  jefe_nombre: string | null;
+  autorizado_viajar: boolean;
+  fecha: string;
+  puede_habilitar: boolean;
+  banco?: string;
+  cuenta?: string;
+  clabe?: string;
+  /** Comparación automática de la CLABE con el texto de la carátula adjunta. */
+  clabe_en_caratula?: "coincide" | "no_encontrada" | "no_verificable" | null;
+  tiene_caratula?: boolean;
+};
+/** Sociedades del formulario de Pre-Registro (endpoint público: aún no hay sesión). */
+export const useSociedadesPublicas = () =>
+  useQuery({ queryKey: ["sociedades-publicas"], queryFn: () => api.get<{ nombre: string }[]>("/prealtas/sociedades") });
+export const usePreregistros = (enabled = true) =>
+  useQuery({
+    queryKey: ["preregistros"],
+    queryFn: () => api.get<Preregistro[]>("/preregistros"),
+    enabled,
+    refetchInterval: POLL_MS,
+  });
+export const useJefesPosibles = (enabled = true) =>
+  useQuery({
+    queryKey: ["preregistros", "jefes"],
+    queryFn: () => api.get<{ id: string; nombre: string }[]>("/preregistros/jefes"),
+    enabled,
+  });
 
 /** `ventana=false` quita el límite de 2/4 meses (p. ej. Comprobación). */
 const q = (ventana: boolean) => (ventana ? "" : "?ventana=0");
@@ -142,6 +200,13 @@ export const useAutorizaciones = (ventana = true) =>
 
 export const useComprobantes = (ventana = true) =>
   useQuery({ queryKey: ["comprobantes", ventana], queryFn: () => api.get<ComprobanteGasto[]>(`/comprobantes${q(ventana)}`) });
+
+// Fichas de depósito sobrante del alcance del usuario (suman al comprobado del folio en avanceComprobacion).
+export const useDepositos = (ventana = true) =>
+  useQuery({
+    queryKey: ["depositos", ventana],
+    queryFn: () => api.get<Deposito[]>(`/comprobacion/depositos${q(ventana)}`),
+  });
 
 export const useDestinos = (ventana = true, enabled = true) =>
   useQuery({ queryKey: ["destinos", ventana], queryFn: () => api.get<DestinoApi[]>(`/destinos${q(ventana)}`), enabled });
@@ -176,11 +241,81 @@ export const useResumenCompensacion = (solicitudId: string | null | undefined) =
     enabled: !!solicitudId,
   });
 
+// Vista previa del asiento a SAP al compensar (y estado del último envío); con la contabilización apagada solo trae activo:false.
+export type VistaSap = {
+  activo: boolean;
+  modo: "simulado" | "real";
+  payload?: PayloadSap;
+  faltantes?: string[];
+  advertencias?: string[];
+  bloqueos?: string[];
+  envio: { estado: string; documento_sap: string | null; error: string | null; intentos: number; enviado_at: string | null } | null;
+};
+export const useVistaSap = (solicitudId: string | null | undefined) =>
+  useQuery({
+    queryKey: ["contabilizacion", solicitudId],
+    queryFn: () => api.get<VistaSap>(`/solicitudes/${solicitudId}/contabilizacion`),
+    enabled: !!solicitudId,
+  });
+
 export const useFacturas = (solicitudId: string | null | undefined) =>
   useQuery({
     queryKey: ["facturas", solicitudId],
     queryFn: () => api.get<Factura[]>(`/facturas?solicitud_id=${solicitudId}`),
     enabled: !!solicitudId,
+  });
+
+export const useDepartamentos = () =>
+  useQuery({ queryKey: ["departamentos"], queryFn: () => api.get<Departamento[]>("/departamentos") });
+
+export type PresupuestosResp = { presupuestos: Presupuesto[]; usuarios_sin_departamento: number };
+export const usePresupuestos = (enabled = true) =>
+  useQuery({ queryKey: ["presupuestos"], queryFn: () => api.get<PresupuestosResp>("/presupuestos"), enabled });
+
+export type FolioPresupuesto = {
+  id: string;
+  folio: string;
+  fecha: string;
+  estatus: Solicitud["estatus"];
+  monto_total: number;
+  destino_resumen: string;
+  usuario: string;
+};
+export const useFoliosPresupuesto = (id: string | null) =>
+  useQuery({
+    queryKey: ["presupuesto-folios", id],
+    queryFn: () => api.get<FolioPresupuesto[]>(`/presupuestos/${id}/folios`),
+    enabled: !!id,
+  });
+
+// Pagos pendientes de hotel (Finanzas). `corte` = cualquier fecha de la semana del corte (yyyy-mm-dd);
+// sin ella, el corte de hoy.
+export const usePagosPendientes = (corte: string | null, enabled = true) =>
+  useQuery({
+    queryKey: ["pagos-pendientes", corte],
+    queryFn: () =>
+      api.get<PagosPendientes>(`/pagos-hotel/pendientes${corte ? `?corte=${corte}` : ""}`),
+    enabled,
+  });
+
+export const useHistorialPagos = (rango: { desde?: string; hasta?: string }, enabled = true) => {
+  const qs = new URLSearchParams();
+  if (rango.desde) qs.set("desde", rango.desde);
+  if (rango.hasta) qs.set("hasta", rango.hasta);
+  return useQuery({
+    queryKey: ["pagos-historial", rango],
+    queryFn: () => api.get<DepositoHotel[]>(`/pagos-hotel/historial?${qs}`),
+    enabled,
+  });
+};
+
+/** Banco y CLABE de un usuario (solo gestionar_usuarios; no viaja en GET /usuarios). */
+export type CuentaBancaria = { banco: string; clabe: string };
+export const useCuentaBancaria = (userId: string | null | undefined) =>
+  useQuery({
+    queryKey: ["cuenta-bancaria", userId],
+    queryFn: () => api.get<CuentaBancaria>(`/usuarios/${userId}/cuenta`),
+    enabled: !!userId,
   });
 
 export const useConvenios = (enabled = true) =>
@@ -216,9 +351,6 @@ export type Almacenamiento = {
 export const useAlmacenamiento = (enabled = true) =>
   useQuery({ queryKey: ["almacenamiento"], queryFn: () => api.get<Almacenamiento>("/almacenamiento"), enabled });
 
-export const usePreRegistros = (enabled = true) =>
-  useQuery({ queryKey: ["prealtas"], queryFn: () => api.get<PreRegistro[]>("/prealtas"), enabled });
-
 export const useCorreos = (enabled = true) =>
   useQuery({ queryKey: ["correos"], queryFn: () => api.get<CorreoSimulado[]>("/correos"), enabled });
 
@@ -228,16 +360,25 @@ export const lista = <T,>(data: T[] | undefined): T[] => data ?? (VACIO as T[]);
 /**
  * Mutación genérica: al terminar invalida TODAS las consultas (los datos son pocos y así ninguna
  * pantalla queda desactualizada) y muestra el error de la API en el diálogo estándar.
+ *
+ * `recargarEnSegundoPlano`: la mutación se da por terminada en cuanto el servidor confirma, sin esperar
+ * a que se recarguen todas las consultas (p. ej. el diálogo de subir comprobante se cierra de inmediato
+ * y la tabla se actualiza un instante después). Por omisión se espera la recarga, como siempre.
  */
 export function useApiMutation<TVars = void, TRes = unknown>(
   fn: (vars: TVars) => Promise<TRes>,
-  opts: { onSuccess?: (res: TRes, vars: TVars) => void; silencioso?: boolean } = {},
+  opts: {
+    onSuccess?: (res: TRes, vars: TVars) => void;
+    silencioso?: boolean;
+    recargarEnSegundoPlano?: boolean;
+  } = {},
 ) {
   const qc = useQueryClient();
   return useMutation<TRes, Error, TVars>({
     mutationFn: fn,
     onSuccess: async (res, vars) => {
-      await qc.invalidateQueries();
+      const recarga = qc.invalidateQueries();
+      if (!opts.recargarEnSegundoPlano) await recarga;
       opts.onSuccess?.(res, vars);
     },
     onError: (e) => {

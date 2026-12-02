@@ -15,7 +15,7 @@ export const esAlcanceEquipo = ({ role }: Auth) => !!role.permisos.ver_equipo &&
 export function scopeUsuariosEquipo(auth: Auth): { sql: string; params: unknown[] } {
   const sc = scopeSolicitudes(auth, false);
   const ref = (tabla: string, col: string, alias: string) =>
-    `u.id IN (SELECT ${alias}.${col} FROM ${tabla} ${alias} JOIN solicitudes s ON s.id = ${alias}.solicitud_id
+    `u.id IN (SELECT ${alias}.${col} FROM ${tabla} ${alias} JOIN solicitudes s ON s.folio = ${alias}.solicitud_id
                WHERE ${alias}.${col} IS NOT NULL AND ${sc.sql})`;
   const sql = [
     "u.id = ?",

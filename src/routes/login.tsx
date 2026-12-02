@@ -5,8 +5,9 @@ import { Eye, EyeOff, ArrowLeft } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { showErrorDialog } from "@/components/ErrorDialog";
 import { api, ApiError, reportApiError } from "@/lib/api";
-import { lista, useApiMutation, useCatalogos } from "@/lib/queries";
 import { CARATULA_EXTENSIONES, CARATULA_MAX_BYTES, validarClabe } from "@/lib/clabe";
+import { lista, useApiMutation, useSociedadesPublicas } from "@/lib/queries";
+import { evaluarContrasena, PASSWORD_MIN_LENGTH } from "@/lib/store";
 import cklassLogo from "@/cklass-logo.png";
 import imagenInicio from "@/imagen-inicio.png";
 
@@ -155,8 +156,8 @@ function LoginPage() {
 }
 
 function PreAltaForm({ onBack }: { onBack: () => void }) {
-  const { data: cat } = useCatalogos();
-  const sociedades = lista(cat?.sociedades);
+  const { data: socData } = useSociedadesPublicas();
+  const sociedades = lista(socData);
   const [f, setF] = useState({
     nombre: "", correo: "", rfc: "", banco: "", cuenta: "", clabe: "",
     sociedad: "", password: "", confirm: "",
@@ -179,7 +180,7 @@ function PreAltaForm({ onBack }: { onBack: () => void }) {
     },
     {
       onSuccess: () => {
-        toast.success("Pre-Registro enviado. El administrador validará tu cuenta bancaria.");
+        toast.success("Tu cuenta fue creada. Ya puedes iniciar sesión; no podrás crear solicitudes hasta que tu jefe inmediato te habilite.");
         onBack();
       },
     },
@@ -201,8 +202,17 @@ function PreAltaForm({ onBack }: { onBack: () => void }) {
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!f.nombre || !f.correo || !f.password) {
-      showErrorDialog("Completa los campos obligatorios.");
+    if (!f.nombre || !f.correo || !f.rfc || !f.password) {
+      showErrorDialog("Completa los campos obligatorios (nombre, correo, RFC y contraseña).");
+      return;
+    }
+    const reglas = evaluarContrasena(f.password, { correo: f.correo, nombre: f.nombre });
+    if (!reglas.longitud) {
+      showErrorDialog(`La contraseña debe tener al menos ${PASSWORD_MIN_LENGTH} caracteres.`);
+      return;
+    }
+    if (!reglas.noComun) {
+      showErrorDialog("La contraseña es demasiado común o fácil de adivinar.");
       return;
     }
     if (!clabe.ok) {
@@ -230,10 +240,10 @@ function PreAltaForm({ onBack }: { onBack: () => void }) {
         <ArrowLeft size={14} /> Regresar
       </button>
       <h2 className="text-lg font-semibold">Pre-Registro de cuenta</h2>
-      <p className="mt-1 text-xs text-muted-foreground">Tu solicitud quedará pendiente de aprobación por el administrador.</p>
+      <p className="mt-1 text-xs text-muted-foreground">Tu cuenta se crea de inmediato y podrás entrar al portal, pero quedará como “No Autorizado para Viajar”: no podrás crear solicitudes hasta que tu jefe inmediato te habilite. Finanzas recibirá un aviso y le asignará tu jefe.</p>
       <div className="mt-4 grid grid-cols-2 gap-3">
         {([
-          ["nombre", "Nombre *"], ["correo", "Correo *"], ["rfc", "RFC"],
+          ["nombre", "Nombre *"], ["correo", "Correo *"], ["rfc", "RFC *"],
         ] as const).map(([k, l]) => (
           <div key={k}>
             <label className="ckl-label">{l}</label>
@@ -292,7 +302,7 @@ function PreAltaForm({ onBack }: { onBack: () => void }) {
         <div className="col-span-2">
           <label className="ckl-label">Sociedad</label>
           <select className="ckl-input" value={sociedadSel} onChange={(e) => set("sociedad", e.target.value)}>
-            {sociedades.map((s) => <option key={s.id} value={s.nombre}>{s.nombre}</option>)}
+            {sociedades.map((s) => <option key={s.nombre} value={s.nombre}>{s.nombre}</option>)}
           </select>
         </div>
         <div>
@@ -305,7 +315,7 @@ function PreAltaForm({ onBack }: { onBack: () => void }) {
         </div>
       </div>
       <button type="submit" disabled={enviar.isPending} className="ckl-btn-primary mt-5 w-full justify-center">
-        {enviar.isPending ? "Enviando…" : "Enviar Pre-Registro"}
+        {enviar.isPending ? "Enviando…" : "Crear mi cuenta"}
       </button>
     </form>
   );

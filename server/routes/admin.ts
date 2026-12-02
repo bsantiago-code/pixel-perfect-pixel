@@ -7,7 +7,8 @@ import {
   type ListasProhibidas,
 } from "../../src/lib/palabras-prohibidas.ts";
 import { hashPassword, me, requireAuth, requirePerm, toAuthUser } from "../auth.ts";
-import { exec, newId, one, rows, tx, type Db } from "../db.ts";
+import { exec, newId, one, rows, tx } from "../db.ts";
+import { CLAVES_CUENTAS } from "../../src/lib/sap.ts";
 import { bad, forbidden, HttpError, notFound } from "../http.ts";
 import { esAlcanceEquipo, scopeUsuariosEquipo } from "../scope.ts";
 import { cifrarSecreto } from "../secretos.ts";
@@ -94,12 +95,32 @@ export async function cargarListasProhibidas(): Promise<ListasProhibidas> {
   };
 }
 
+/** Cuentas contables de SAP: solo claves conocidas, texto corto (letras, números, . - _ /) y sin vacíos. */
+function normalizarCuentasSap(v: unknown): Record<string, string> {
+  if (!v || typeof v !== "object" || Array.isArray(v)) throw bad("Las cuentas contables deben ser un mapa de texto.");
+  const out: Record<string, string> = {};
+  for (const [k, raw] of Object.entries(v as Record<string, unknown>)) {
+    if (!CLAVES_CUENTAS.has(k)) continue;
+    if (raw === null || raw === undefined || raw === "") continue;
+    if (typeof raw !== "string") throw bad("Las cuentas contables deben ser texto.");
+    const cuenta = raw.trim();
+    if (!cuenta) continue;
+    if (!/^[A-Za-z0-9._\-/]{1,30}$/.test(cuenta)) {
+      throw bad(`La cuenta "${cuenta}" no es válida: usa hasta 30 letras, números, punto, guion o diagonal.`);
+    }
+    out[k] = cuenta;
+  }
+  return out;
+}
+
 const CONFIG_KEYS = new Set([
   "monto_comida_diario", "umbral_finanzas", "dia_deposito", "email_compras",
   "dias_comprobacion_atrasada", "dias_autorizacion_pendiente", "dias_recordatorio_viaje",
   "notif_email_activo", "notif_email_destinatarios", "smtp_servidor", "smtp_puerto", "smtp_usuario",
   "smtp_password", "smtp_cifrado", "smtp_remitente", "notif_plataforma_activo", "revision_automatica_activo",
-  "bloquear_folio_monto_hotel", ...Object.keys(LISTAS_KEYS),
+  "bloquear_folio_monto_hotel", "bloquear_autorizacion_sin_presupuesto", "sat_validacion_activa",
+  "sap_contabilizacion_activa", "sap_modo", "sap_cuentas", "pagos_hotel_desde",
+  ...Object.keys(LISTAS_KEYS),
 ]);
 
 adminRouter.put("/config", requirePerm("configurar_montos"), async (req, res) => {
@@ -110,12 +131,20 @@ adminRouter.put("/config", requirePerm("configurar_montos"), async (req, res) =>
     for (const [k, v] of Object.entries(body)) {
       if (!CONFIG_KEYS.has(k)) continue;
       if (k in LISTAS_KEYS && !Array.isArray(v)) throw bad("Las palabras prohibidas deben ser una lista de textos.");
+      if (k === "pagos_hotel_desde" && v === "") continue; // sin fecha = conservar la guardada
+      if (k === "pagos_hotel_desde" && !(typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v))) {
+        throw bad("Captura la fecha desde la que el hotel se paga por depósito.");
+      }
       if (k === "smtp_password") {
         if (typeof v !== "string") throw bad("La contraseña SMTP debe ser texto.");
         if (v === "") continue; // vacío = conservar la guardada
       }
+      if (k === "sap_contabilizacion_activa" && typeof v !== "boolean") throw bad("El interruptor de contabilización debe ser sí o no.");
+      if (k === "sap_modo" && v !== "simulado" && v !== "real") throw bad("El modo de SAP debe ser simulado o real.");
       const valor =
-        k in LISTAS_KEYS
+        k === "sap_cuentas"
+          ? normalizarCuentasSap(v)
+          : k in LISTAS_KEYS
           ? normalizarListaPalabras(v)
           : k === "smtp_remitente"
             ? limpiarNombre(v)
@@ -128,6 +157,14 @@ adminRouter.put("/config", requirePerm("configurar_montos"), async (req, res) =>
         c,
       );
     }
+    for (const k of ["sap_contabilizacion_activa", "sap_modo", "sap_cuentas"] as const) {
+      if (k in body && JSON.stringify(antes[k] ?? null) !== JSON.stringify(k === "sap_cuentas" ? normalizarCuentasSap(body[k]) : body[k])) {
+        await c.query("CALL sp_registrar_log(?, ?, ?, ?, ?)", [
+          "config_sap", "config", k, auth.user.id,
+          JSON.stringify({ antes: antes[k] ?? null, despues: k === "sap_cuentas" ? normalizarCuentasSap(body[k]) : body[k] }),
+        ]);
+      }
+    }
     if (
       "bloquear_folio_monto_hotel" in body &&
       !!antes.bloquear_folio_monto_hotel !== !!body.bloquear_folio_monto_hotel
@@ -135,6 +172,25 @@ adminRouter.put("/config", requirePerm("configurar_montos"), async (req, res) =>
       await c.query("CALL sp_registrar_log(?, ?, ?, ?, ?)", [
         "config_bloqueo_monto_hotel", "config", "bloquear_folio_monto_hotel", auth.user.id,
         JSON.stringify({ antes: !!antes.bloquear_folio_monto_hotel, despues: !!body.bloquear_folio_monto_hotel }),
+      ]);
+    }
+    if (
+      "bloquear_autorizacion_sin_presupuesto" in body &&
+      !!antes.bloquear_autorizacion_sin_presupuesto !== !!body.bloquear_autorizacion_sin_presupuesto
+    ) {
+      await c.query("CALL sp_registrar_log(?, ?, ?, ?, ?)", [
+        "config_bloqueo_presupuesto", "config", "bloquear_autorizacion_sin_presupuesto", auth.user.id,
+        JSON.stringify({
+          antes: !!antes.bloquear_autorizacion_sin_presupuesto,
+          despues: !!body.bloquear_autorizacion_sin_presupuesto,
+        }),
+      ]);
+    }
+    // Cambia qué hoteles entran a Pagos pendientes: queda en bitácora.
+    if ("pagos_hotel_desde" in body && antes.pagos_hotel_desde !== body.pagos_hotel_desde) {
+      await c.query("CALL sp_registrar_log(?, ?, ?, ?, ?)", [
+        "config_pagos_hotel_desde", "config", "pagos_hotel_desde", auth.user.id,
+        JSON.stringify({ antes: antes.pagos_hotel_desde ?? null, despues: body.pagos_hotel_desde }),
       ]);
     }
   }, auth.user.id);
@@ -297,7 +353,7 @@ adminRouter.put("/roles/permisos", requirePerm("configurar_permisos"), async (re
 });
 
 // ───────── usuarios ─────────
-const COLS = "id, nombre, correo, rfc, rol_id, empresa, jefe_id, activo, initials";
+const COLS = "id, nombre, correo, rfc, rol_id, empresa, jefe_id, activo, initials, autorizado_viajar, departamento_id";
 
 adminRouter.get("/usuarios", async (req, res) => {
   const auth = me(req);
@@ -323,7 +379,11 @@ const userSchema = z.object({
   empresa: z.string().min(1),
   jefe_id: z.string().nullable().optional(),
   activo: z.boolean().default(true),
+  // false = "No Autorizado para Viajar" (no puede crear solicitudes). Sin enviarlo, no cambia.
+  autorizado_viajar: z.boolean().optional(),
   initials: z.string().default(""),
+  // Departamento cuyo presupuesto descuentan sus viajes (opcional).
+  departamento_id: z.number().int().nullable().optional(),
   password: z.string().optional(),
 });
 
@@ -340,9 +400,10 @@ adminRouter.post("/usuarios", requirePerm("gestionar_usuarios"), async (req, res
   }
   const id = newId("u_");
   await exec(
-    `INSERT INTO usuarios (id, nombre, correo, password, rfc, rol_id, empresa, jefe_id, activo, initials)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [id, u.nombre, u.correo, await hashPassword(u.password), u.rfc, u.rol_id, u.empresa, u.jefe_id ?? null, u.activo, u.initials],
+    `INSERT INTO usuarios (id, nombre, correo, password, rfc, rol_id, empresa, jefe_id, activo, autorizado_viajar, initials, departamento_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [id, u.nombre, u.correo, await hashPassword(u.password), u.rfc, u.rol_id, u.empresa, u.jefe_id ?? null, u.activo,
+      u.autorizado_viajar ?? true, u.initials, u.departamento_id ?? null],
   );
   res.status(201).json(toAuthUser((await one<R>(`SELECT ${COLS} FROM usuarios WHERE id = ?`, [id]))!));
 });
@@ -357,128 +418,29 @@ adminRouter.put("/usuarios/:id", requirePerm("gestionar_usuarios"), async (req, 
   }
   const sets = ["nombre = ?", "correo = ?", "rfc = ?", "rol_id = ?", "empresa = ?", "jefe_id = ?", "activo = ?", "initials = ?"];
   const params: unknown[] = [u.nombre, u.correo, u.rfc, u.rol_id, u.empresa, u.jefe_id ?? null, u.activo, u.initials];
+  if (u.autorizado_viajar !== undefined) {
+    sets.push("autorizado_viajar = ?");
+    params.push(u.autorizado_viajar);
+  }
+  // Sin la clave en el cuerpo (p. ej. el interruptor de Activo) se conserva el departamento actual.
+  if (u.departamento_id !== undefined) {
+    sets.push("departamento_id = ?");
+    params.push(u.departamento_id);
+  }
   if (u.password) {
     sets.push("password = ?");
     params.push(await hashPassword(u.password));
   }
-  await exec(`UPDATE usuarios SET ${sets.join(", ")} WHERE id = ?`, [...params, req.params.id]);
+  // En transacción para que trg_usuarios_au registre en la bitácora quién cambió el departamento.
+  await tx((c) => exec(`UPDATE usuarios SET ${sets.join(", ")} WHERE id = ?`, [...params, req.params.id], c), me(req).user.id);
   res.json(toAuthUser((await one<R>(`SELECT ${COLS} FROM usuarios WHERE id = ?`, [req.params.id]))!));
 });
 
-// ───────── Pre-Registros (alta solicitada desde el login, con carátula del Estado de Cuenta) ─────────
-adminRouter.get("/prealtas", requirePerm("gestionar_usuarios"), async (_req, res) => {
-  const list = await rows<R>(
-    `SELECT p.id, p.nombre, p.correo, p.rfc, p.banco, p.cuenta, p.clabe, p.sociedad, p.status,
-            p.clabe_en_caratula, p.motivo_rechazo, p.usuario_id, p.revisado_por, p.revisado_at, p.created_at,
-            a.nombre AS caratula_nombre, a.mime AS caratula_mime
-       FROM prealtas p LEFT JOIN prealta_archivos a ON a.prealta_id = p.id
-      ORDER BY (p.status = 'pendiente') DESC, p.created_at DESC`,
-  );
-  res.json(list.map(preRegistroOut));
-});
-
-adminRouter.get("/prealtas/:id/caratula", requirePerm("gestionar_usuarios"), async (req, res) => {
-  const a = await one<R>("SELECT nombre, mime, contenido FROM prealta_archivos WHERE prealta_id = ?", [req.params.id]);
-  if (!a) throw notFound("Este Pre-Registro no tiene carátula.");
-  res.setHeader("Content-Type", String(a.mime));
-  res.setHeader("Content-Disposition", `inline; filename*=UTF-8''${encodeURIComponent(String(a.nombre))}`);
-  res.setHeader("X-Content-Type-Options", "nosniff");
-  res.setHeader("Cache-Control", "private, no-store");
-  res.send(a.contenido as Buffer);
-});
-
-/** Pre-Registro pendiente, bloqueado para la transacción en curso. */
-async function prealtaPendiente(c: Db, id: string) {
-  const p = await one<R>("SELECT * FROM prealtas WHERE id = ? FOR UPDATE", [id], c);
-  if (!p) throw notFound("El Pre-Registro no existe.");
-  if (p.status !== "pendiente") throw new HttpError(409, "Este Pre-Registro ya fue revisado.");
-  return p;
-}
-
-adminRouter.post("/prealtas/:id/aprobar", requirePerm("gestionar_usuarios"), async (req, res) => {
-  const b = z
-    .object({
-      rfc: z.string().trim().min(1, "Captura el RFC."),
-      rol_id: z.number().int(),
-      empresa: z.string().trim().min(1, "Selecciona la sociedad."),
-      jefe_id: z.string().nullable().optional(),
-      initials: z.string().trim().default(""),
-      clabe_confirmada: z.boolean().default(false),
-    })
-    .parse(req.body);
-  if (b.clabe_confirmada !== true) throw bad("Confirma que la CLABE coincide con la carátula del Estado de Cuenta.");
-  const auth = me(req);
-  if ((await esAdminRol(b.rol_id)) && auth.role.nombre !== "administrador") {
-    throw forbidden("Solo un administrador puede asignar el rol de administrador.");
-  }
-  const rfc = b.rfc.toUpperCase();
-  const usuarioId = await tx(async (c) => {
-    const p = await prealtaPendiente(c, String(req.params.id));
-    if (await one("SELECT 1 FROM usuarios WHERE correo = ?", [p.correo], c)) {
-      throw new HttpError(409, `Ya existe un usuario con el correo ${String(p.correo)}.`);
-    }
-    if (await one("SELECT 1 FROM usuarios WHERE rfc = ?", [rfc], c)) {
-      throw new HttpError(409, `Ya existe un usuario con el RFC ${rfc}.`);
-    }
-    const id = newId("u_");
-    const iniciales =
-      b.initials ||
-      String(p.nombre)
-        .split(/\s+/)
-        .filter(Boolean)
-        .slice(0, 2)
-        .map((s) => s[0]!.toUpperCase())
-        .join("");
-    // La contraseña ya viene como hash scrypt desde el Pre-Registro: se copia tal cual.
-    await exec(
-      `INSERT INTO usuarios (id, nombre, correo, password, rfc, rol_id, empresa, jefe_id, activo, initials)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
-      [id, p.nombre, p.correo, p.password, rfc, b.rol_id, b.empresa, b.jefe_id || null, iniciales.slice(0, 4)],
-      c,
-    );
-    await exec(
-      `UPDATE prealtas SET status = 'aprobado', usuario_id = ?, rfc = ?, revisado_por = ?, revisado_at = NOW(3)
-        WHERE id = ?`,
-      [id, rfc, auth.user.id, p.id],
-      c,
-    );
-    await c.query("CALL sp_registrar_log(?, ?, ?, ?, ?)", [
-      "prealta_aprobada", "prealta", p.id, auth.user.id,
-      JSON.stringify({
-        usuario_id: id, nombre: p.nombre, correo: p.correo, clabe: p.clabe, banco: p.banco,
-        clabe_en_caratula: p.clabe_en_caratula,
-      }),
-    ]);
-    return id;
-  }, auth.user.id);
-  res.json({ ok: true, usuario_id: usuarioId });
-});
-
-adminRouter.post("/prealtas/:id/rechazar", requirePerm("gestionar_usuarios"), async (req, res) => {
-  const { motivo } = z
-    .object({ motivo: z.string().trim().min(1, "Escribe el motivo del rechazo.").max(500) })
-    .parse(req.body);
-  const auth = me(req);
-  await tx(async (c) => {
-    const p = await prealtaPendiente(c, String(req.params.id));
-    await exec(
-      `UPDATE prealtas SET status = 'rechazado', motivo_rechazo = ?, revisado_por = ?, revisado_at = NOW(3)
-        WHERE id = ?`,
-      [motivo, auth.user.id, p.id],
-      c,
-    );
-    await c.query("CALL sp_registrar_log(?, ?, ?, ?, ?)", [
-      "prealta_rechazada", "prealta", p.id, auth.user.id,
-      JSON.stringify({ nombre: p.nombre, correo: p.correo, motivo }),
-    ]);
-  }, auth.user.id);
-  res.json({ ok: true });
-});
 
 // ───────── bitácora y correos simulados ─────────
-// Solo Configuración (admin) y Convenios (Compras) la consumen: ver_reportes (Jefe, Finanzas) no la abre porque
+// Solo Configuración (admin), Convenios (Compras) y Presupuestos (Finanzas) la consumen; ver_reportes (Jefe) no la abre porque
 // la bitácora trae movimientos de todos los usuarios.
-adminRouter.get("/logs", requirePerm("configurar_montos", "gestionar_convenios"), async (req, res) => {
+adminRouter.get("/logs", requirePerm("configurar_montos", "gestionar_convenios", "gestionar_presupuestos"), async (req, res) => {
   const limit = Math.min(Number(req.query.limit) || 200, 1000);
   const entidad = typeof req.query.entidad === "string" ? req.query.entidad : null;
   const entidadId = typeof req.query.entidad_id === "string" ? req.query.entidad_id : null;

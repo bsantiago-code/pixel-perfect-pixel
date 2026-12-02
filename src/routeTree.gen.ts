@@ -15,7 +15,10 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as PortalUsuariosRouteImport } from './routes/_portal.usuarios'
 import { Route as PortalSolicitarRouteImport } from './routes/_portal.solicitar'
 import { Route as PortalReportesRouteImport } from './routes/_portal.reportes'
+import { Route as PortalPresupuestosRouteImport } from './routes/_portal.presupuestos'
+import { Route as PortalPreregistrosRouteImport } from './routes/_portal.preregistros'
 import { Route as PortalPermisosRouteImport } from './routes/_portal.permisos'
+import { Route as PortalPagosRouteImport } from './routes/_portal.pagos'
 import { Route as PortalEstatusRouteImport } from './routes/_portal.estatus'
 import { Route as PortalDocumentosRouteImport } from './routes/_portal.documentos'
 import { Route as PortalDashboardRouteImport } from './routes/_portal.dashboard'
@@ -52,9 +55,24 @@ const PortalReportesRoute = PortalReportesRouteImport.update({
   path: '/reportes',
   getParentRoute: () => PortalRoute,
 } as any)
+const PortalPresupuestosRoute = PortalPresupuestosRouteImport.update({
+  id: '/presupuestos',
+  path: '/presupuestos',
+  getParentRoute: () => PortalRoute,
+} as any)
+const PortalPreregistrosRoute = PortalPreregistrosRouteImport.update({
+  id: '/preregistros',
+  path: '/preregistros',
+  getParentRoute: () => PortalRoute,
+} as any)
 const PortalPermisosRoute = PortalPermisosRouteImport.update({
   id: '/permisos',
   path: '/permisos',
+  getParentRoute: () => PortalRoute,
+} as any)
+const PortalPagosRoute = PortalPagosRouteImport.update({
+  id: '/pagos',
+  path: '/pagos',
   getParentRoute: () => PortalRoute,
 } as any)
 const PortalEstatusRoute = PortalEstatusRouteImport.update({
@@ -97,7 +115,10 @@ export interface FileRoutesByFullPath {
   '/dashboard': typeof PortalDashboardRoute
   '/documentos': typeof PortalDocumentosRoute
   '/estatus': typeof PortalEstatusRoute
+  '/pagos': typeof PortalPagosRoute
   '/permisos': typeof PortalPermisosRoute
+  '/preregistros': typeof PortalPreregistrosRoute
+  '/presupuestos': typeof PortalPresupuestosRoute
   '/reportes': typeof PortalReportesRoute
   '/solicitar': typeof PortalSolicitarRoute
   '/usuarios': typeof PortalUsuariosRoute
@@ -111,7 +132,10 @@ export interface FileRoutesByTo {
   '/dashboard': typeof PortalDashboardRoute
   '/documentos': typeof PortalDocumentosRoute
   '/estatus': typeof PortalEstatusRoute
+  '/pagos': typeof PortalPagosRoute
   '/permisos': typeof PortalPermisosRoute
+  '/preregistros': typeof PortalPreregistrosRoute
+  '/presupuestos': typeof PortalPresupuestosRoute
   '/reportes': typeof PortalReportesRoute
   '/solicitar': typeof PortalSolicitarRoute
   '/usuarios': typeof PortalUsuariosRoute
@@ -127,7 +151,10 @@ export interface FileRoutesById {
   '/_portal/dashboard': typeof PortalDashboardRoute
   '/_portal/documentos': typeof PortalDocumentosRoute
   '/_portal/estatus': typeof PortalEstatusRoute
+  '/_portal/pagos': typeof PortalPagosRoute
   '/_portal/permisos': typeof PortalPermisosRoute
+  '/_portal/preregistros': typeof PortalPreregistrosRoute
+  '/_portal/presupuestos': typeof PortalPresupuestosRoute
   '/_portal/reportes': typeof PortalReportesRoute
   '/_portal/solicitar': typeof PortalSolicitarRoute
   '/_portal/usuarios': typeof PortalUsuariosRoute
@@ -143,7 +170,10 @@ export interface FileRouteTypes {
     | '/dashboard'
     | '/documentos'
     | '/estatus'
+    | '/pagos'
     | '/permisos'
+    | '/preregistros'
+    | '/presupuestos'
     | '/reportes'
     | '/solicitar'
     | '/usuarios'
@@ -157,7 +187,10 @@ export interface FileRouteTypes {
     | '/dashboard'
     | '/documentos'
     | '/estatus'
+    | '/pagos'
     | '/permisos'
+    | '/preregistros'
+    | '/presupuestos'
     | '/reportes'
     | '/solicitar'
     | '/usuarios'
@@ -172,7 +205,10 @@ export interface FileRouteTypes {
     | '/_portal/dashboard'
     | '/_portal/documentos'
     | '/_portal/estatus'
+    | '/_portal/pagos'
     | '/_portal/permisos'
+    | '/_portal/preregistros'
+    | '/_portal/presupuestos'
     | '/_portal/reportes'
     | '/_portal/solicitar'
     | '/_portal/usuarios'
@@ -228,11 +264,32 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PortalReportesRouteImport
       parentRoute: typeof PortalRoute
     }
+    '/_portal/presupuestos': {
+      id: '/_portal/presupuestos'
+      path: '/presupuestos'
+      fullPath: '/presupuestos'
+      preLoaderRoute: typeof PortalPresupuestosRouteImport
+      parentRoute: typeof PortalRoute
+    }
+    '/_portal/preregistros': {
+      id: '/_portal/preregistros'
+      path: '/preregistros'
+      fullPath: '/preregistros'
+      preLoaderRoute: typeof PortalPreregistrosRouteImport
+      parentRoute: typeof PortalRoute
+    }
     '/_portal/permisos': {
       id: '/_portal/permisos'
       path: '/permisos'
       fullPath: '/permisos'
       preLoaderRoute: typeof PortalPermisosRouteImport
+      parentRoute: typeof PortalRoute
+    }
+    '/_portal/pagos': {
+      id: '/_portal/pagos'
+      path: '/pagos'
+      fullPath: '/pagos'
+      preLoaderRoute: typeof PortalPagosRouteImport
       parentRoute: typeof PortalRoute
     }
     '/_portal/estatus': {
@@ -287,7 +344,10 @@ interface PortalRouteChildren {
   PortalDashboardRoute: typeof PortalDashboardRoute
   PortalDocumentosRoute: typeof PortalDocumentosRoute
   PortalEstatusRoute: typeof PortalEstatusRoute
+  PortalPagosRoute: typeof PortalPagosRoute
   PortalPermisosRoute: typeof PortalPermisosRoute
+  PortalPreregistrosRoute: typeof PortalPreregistrosRoute
+  PortalPresupuestosRoute: typeof PortalPresupuestosRoute
   PortalReportesRoute: typeof PortalReportesRoute
   PortalSolicitarRoute: typeof PortalSolicitarRoute
   PortalUsuariosRoute: typeof PortalUsuariosRoute
@@ -300,7 +360,10 @@ const PortalRouteChildren: PortalRouteChildren = {
   PortalDashboardRoute: PortalDashboardRoute,
   PortalDocumentosRoute: PortalDocumentosRoute,
   PortalEstatusRoute: PortalEstatusRoute,
+  PortalPagosRoute: PortalPagosRoute,
   PortalPermisosRoute: PortalPermisosRoute,
+  PortalPreregistrosRoute: PortalPreregistrosRoute,
+  PortalPresupuestosRoute: PortalPresupuestosRoute,
   PortalReportesRoute: PortalReportesRoute,
   PortalSolicitarRoute: PortalSolicitarRoute,
   PortalUsuariosRoute: PortalUsuariosRoute,

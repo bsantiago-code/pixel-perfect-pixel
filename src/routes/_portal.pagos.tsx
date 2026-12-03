@@ -22,6 +22,7 @@ import {
   type DepositoHotel,
   type GrupoPago,
 } from "@/lib/store";
+import { generarTxtPagos, gruposAPagos, LAYOUT_PAGOS_TXT } from "@/lib/pagos-txt";
 import { showErrorDialog } from "@/components/ErrorDialog";
 import { Paginacion, usePaginacion } from "@/components/portal/Paginacion";
 import { DateField, Modal } from "./_portal.solicitar";
@@ -102,31 +103,32 @@ function Pendientes() {
 
   const mover = (semanas: number) => data && setFechaCorte(moverSemanas(data.corte, semanas));
 
-  const exportar = () => {
+  // TXT de pago masivo del corte: una línea por persona con CLABE válida. El formato (layout) es provisional y vive
+  // en LAYOUT_PAGOS_TXT (src/lib/pagos-txt.ts). Quien no tiene CLABE válida no frena el archivo: se avisa quién quedó fuera.
+  const exportarTxt = () => {
     if (!data) return;
-    const filas = grupos.flatMap((g) =>
-      g.estancias.map((e) => ({
-        Corte: fmtFechaIso(data.corte),
-        Usuario: g.usuario,
-        Banco: g.banco ?? "",
-        CLABE: g.clabe ?? "",
-        Folio: e.folio,
-        Sociedad: e.empresa,
-        Hotel: e.hotel,
-        Destino: e.destino,
-        Habitación: e.tipo_habitacion,
-        Entrada: fmtFechaIso(e.fecha_inicio),
-        Salida: fmtFechaIso(e.fecha_fin),
-        Noches: e.noches,
-        "Tarifa por noche": e.tarifa,
-        Monto: e.monto,
-        Atrasado: e.atrasado ? "Sí" : "No",
-      })),
-    );
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(filas), "Pagos pendientes");
-    XLSX.writeFile(wb, `pagos_hotel_corte_${data.corte}.xlsx`);
-    toast.success("Excel descargado.");
+    const r = generarTxtPagos(gruposAPagos(grupos, data.corte), LAYOUT_PAGOS_TXT);
+    const fuera = r.omitidos.map((o) => `${o.beneficiario} (${o.motivo})`).join("; ");
+    if (!r.lineas) {
+      showErrorDialog(
+        r.omitidos.length
+          ? `No se generó el TXT: ninguna persona del corte tiene CLABE válida. ${fuera}.`
+          : "No hay pagos en este corte.",
+      );
+      return;
+    }
+    const url = URL.createObjectURL(new Blob([r.contenido], { type: "text/plain;charset=utf-8" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `pagos_hotel_corte_${data.corte}.txt`;
+    a.click();
+    URL.revokeObjectURL(url);
+    toast.success(`TXT descargado: ${r.lineas} depósito${r.lineas === 1 ? "" : "s"} por ${fmtMoney(r.total)}.`);
+    if (r.omitidos.length) {
+      toast.warning(`No se incluyó a ${r.omitidos.length} persona${r.omitidos.length === 1 ? "" : "s"}: ${fuera}.`, {
+        duration: 15000,
+      });
+    }
   };
 
   return (
@@ -166,9 +168,14 @@ function Pendientes() {
             </button>
           )}
         </div>
-        <button className="ckl-btn-outline" onClick={exportar} disabled={!grupos.length}>
-          <Download size={14} /> Exportar Excel
-        </button>
+        <div className="flex flex-col items-end gap-0.5">
+          <button className="ckl-btn-outline" onClick={exportarTxt} disabled={!grupos.length}>
+            <Download size={14} /> Exportar TXT
+          </button>
+          {LAYOUT_PAGOS_TXT.provisional && (
+            <span className="text-[10px] text-muted-foreground">Layout provisional: se ajustará al formato del banco.</span>
+          )}
+        </div>
       </div>
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">

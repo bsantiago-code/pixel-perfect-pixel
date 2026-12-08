@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, reportApiError } from "./api";
 import { PALABRAS_DEFAULT } from "./palabras-prohibidas";
 import type { PayloadSap } from "./sap";
+import { ENDPOINTS_SAP, SAP_URL_BASE_QAS } from "./sap-endpoints";
 import type {
   Autorizacion,
   Compensacion,
@@ -63,11 +64,16 @@ export type Config = {
   revision_automatica_activo: boolean;
   bloquear_folio_monto_hotel: boolean;
   sat_validacion_activa: boolean;
-  // Contabilización a SAP al compensar el viaje (apagada por omisión). Las cuentas van por clave: concepto:<Concepto>,
-  // iva_trasladado_16, iva_retenido, contrapartida… (ver CUENTAS_FIJAS en sap.ts).
+  // Integración con SAP: interruptor y modo del asiento al compensar (en pausa) y endpoints OData. Las rutas son relativas
+  // a la URL base (o URL completa). Las credenciales salen del .env del servidor: aquí solo llega si están y el usuario.
   sap_contabilizacion_activa: boolean;
   sap_modo: "simulado" | "real";
-  sap_cuentas: Record<string, string>;
+  sap_url_base: string;
+  sap_ep_prealta: string;
+  sap_ep_anticipo_efectivo: string;
+  sap_ep_anticipo_tarjetas: string;
+  sap_ep_anticipo_proveedor: string;
+  sap_credenciales?: { configuradas: boolean; usuario: string };
   // Alertas por correo del flujo de viáticos (apagadas por omisión). Listas de correos separadas por coma.
   alertas_viaticos_activo: boolean;
   alertas_buzon_pruebas: string;
@@ -105,7 +111,11 @@ export const CONFIG_DEFAULTS: Config = {
   sat_validacion_activa: true,
   sap_contabilizacion_activa: false,
   sap_modo: "simulado",
-  sap_cuentas: {},
+  sap_url_base: SAP_URL_BASE_QAS,
+  sap_ep_prealta: ENDPOINTS_SAP[0].porOmision,
+  sap_ep_anticipo_efectivo: ENDPOINTS_SAP[1].porOmision,
+  sap_ep_anticipo_tarjetas: ENDPOINTS_SAP[2].porOmision,
+  sap_ep_anticipo_proveedor: ENDPOINTS_SAP[3].porOmision,
   alertas_viaticos_activo: false,
   alertas_buzon_pruebas: "",
   alertas_finanzas_destinatarios: "alberto.felix@cklass.net",

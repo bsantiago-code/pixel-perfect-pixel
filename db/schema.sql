@@ -735,6 +735,12 @@ INSERT INTO configuracion (clave, valor) VALUES
   ('sap_contabilizacion_activa', 'false'),
   ('sap_modo', '"simulado"'),
   ('sap_cuentas', '{}'),
+  -- Endpoints de los servicios SAP (QAS). Para producción solo se cambia la URL base. Credenciales: SAP_USUARIO / SAP_PASSWORD en el .env.
+  ('sap_url_base', '"https://eccqas02.cklass.proatech.mx:44300/sap/opu/odata/sap"'),
+  ('sap_ep_prealta', '"ZOD_PORTAL_VG_SRV/EPreAltaSet"'),
+  ('sap_ep_anticipo_efectivo', '"ZOD_PVG_ANTICIPO_SRV/EAnticipoSet"'),
+  ('sap_ep_anticipo_tarjetas', '"ZOD_PVG_ANTICIPO_SRV/EAnticipoSet"'),
+  ('sap_ep_anticipo_proveedor', '"ZOD_PVG_ANTICIPO_PROV_SRV/EAnticipo_ProvSet"'),
   -- Presupuestos por departamento: true = no se autoriza un folio que exceda el disponible de su bolsa.
   ('bloquear_autorizacion_sin_presupuesto', 'false'),
   -- Pagos pendientes de hotel: solo los hospedajes desde esta fecha se le depositan al usuario (antes: tarjeta).

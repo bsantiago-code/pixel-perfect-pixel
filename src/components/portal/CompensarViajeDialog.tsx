@@ -244,18 +244,20 @@ export function ResumenCompensado({ c, quien }: { c: Compensacion; quien: string
   );
 }
 
-// Vista previa del asiento que se enviará a SAP: líneas por cuenta (gasto, IVA por tasa, retenciones y contrapartida),
-// avisos y lo que impide enviar. Las cuentas salen de Configuración; el IVA y los importes, del XML.
+// Vista previa del asiento que se enviará a SAP: líneas (gasto, IVA por tasa, retenciones y contrapartida), avisos y lo
+// que impide enviar. El IVA y los importes salen del XML; las cuentas contables las asigna SAP.
+const TIPO_LINEA: Record<string, string> = {
+  gasto: "Gasto",
+  iva: "IVA",
+  ieps: "IEPS",
+  retencion: "Retención",
+  contrapartida: "Contrapartida",
+};
 function AsientoSap({ vista }: { vista: VistaSap }) {
   const p = vista.payload;
   if (!p) return null;
   const bloqueos = vista.bloqueos ?? [];
-  const avisos = [
-    ...(vista.faltantes?.length && vista.modo === "simulado"
-      ? [`Faltan cuentas contables por configurar (no bloquea en modo simulado): ${vista.faltantes.join(", ")}.`]
-      : []),
-    ...(vista.advertencias ?? []),
-  ];
+  const avisos = vista.advertencias ?? [];
   return (
     <div className="mt-4 rounded-lg border p-3 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -283,7 +285,7 @@ function AsientoSap({ vista }: { vista: VistaSap }) {
         <table className="w-full">
           <thead className="bg-secondary text-left text-muted-foreground">
             <tr>
-              <th className="p-1.5">Cuenta</th>
+              <th className="p-1.5">Tipo</th>
               <th className="p-1.5">Descripción</th>
               <th className="p-1.5 text-right">Debe</th>
               <th className="p-1.5 text-right">Haber</th>
@@ -292,9 +294,7 @@ function AsientoSap({ vista }: { vista: VistaSap }) {
           <tbody>
             {p.lineas.map((l, i) => (
               <tr key={i} className="border-t">
-                <td className="p-1.5 font-mono" style={{ color: l.cuenta ? undefined : "#B5040F" }}>
-                  {l.cuenta ?? "sin cuenta"}
-                </td>
+                <td className="p-1.5 text-muted-foreground">{TIPO_LINEA[l.tipo] ?? l.tipo}</td>
                 <td className="p-1.5">{l.descripcion}</td>
                 <td className="p-1.5 text-right">{l.debe ? fmtTarifa(l.debe) : ""}</td>
                 <td className="p-1.5 text-right">{l.haber ? fmtTarifa(l.haber) : ""}</td>

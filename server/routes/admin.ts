@@ -9,8 +9,13 @@ import {
 import { hashPassword, me, requireAuth, requirePerm, toAuthUser } from "../auth.ts";
 import { exec, newId, one, rows, tx } from "../db.ts";
 import { correosInvalidos, esCorreo, listaCorreos, minutosDeHora } from "../../src/lib/alertas.ts";
-import { CLAVES_CUENTAS } from "../../src/lib/sap.ts";
+import {
+  CLAVES_CONFIG_SAP_ENDPOINTS,
+  normalizarBaseSap,
+  normalizarEndpointSap,
+} from "../../src/lib/sap-endpoints.ts";
 import { ejecutarTesoreria } from "../services/alertas.ts";
+import { credencialesSap, probarServiciosSap } from "../services/sap.ts";
 import { bad, forbidden, HttpError, notFound } from "../http.ts";
 import { esAlcanceEquipo, scopeUsuariosEquipo } from "../scope.ts";
 import { cifrarSecreto } from "../secretos.ts";
@@ -72,6 +77,9 @@ async function configPublica(): Promise<Record<string, unknown>> {
   const guardada = typeof cfg.smtp_password === "string" && cfg.smtp_password !== "";
   delete cfg.smtp_password;
   cfg.smtp_password_configurada = guardada;
+  // Credenciales de SAP: salen del .env (SAP_USUARIO / SAP_PASSWORD). Al navegador solo llega si están y el usuario.
+  const cred = credencialesSap();
+  cfg.sap_credenciales = { configuradas: !!cred, usuario: cred?.usuario ?? "" };
   return cfg;
 }
 
@@ -97,23 +105,14 @@ export async function cargarListasProhibidas(): Promise<ListasProhibidas> {
   };
 }
 
-/** Cuentas contables de SAP: solo claves conocidas, texto corto (letras, números, . - _ /) y sin vacíos. */
-function normalizarCuentasSap(v: unknown): Record<string, string> {
-  if (!v || typeof v !== "object" || Array.isArray(v)) throw bad("Las cuentas contables deben ser un mapa de texto.");
-  const out: Record<string, string> = {};
-  for (const [k, raw] of Object.entries(v as Record<string, unknown>)) {
-    if (!CLAVES_CUENTAS.has(k)) continue;
-    if (raw === null || raw === undefined || raw === "") continue;
-    if (typeof raw !== "string") throw bad("Las cuentas contables deben ser texto.");
-    const cuenta = raw.trim();
-    if (!cuenta) continue;
-    if (!/^[A-Za-z0-9._\-/]{1,30}$/.test(cuenta)) {
-      throw bad(`La cuenta "${cuenta}" no es válida: usa hasta 30 letras, números, punto, guion o diagonal.`);
-    }
-    out[k] = cuenta;
-  }
-  return out;
+/** URL base y rutas de los servicios SAP: valida y normaliza (400 en español si no son válidas). */
+function normalizarSapEndpoint(k: (typeof CLAVES_CONFIG_SAP_ENDPOINTS)[number], v: unknown): string {
+  const r = k === "sap_url_base" ? normalizarBaseSap(v) : normalizarEndpointSap(v);
+  if (!r.ok) throw bad(r.error);
+  return r.valor;
 }
+const esClaveSapEndpoint = (k: string): k is (typeof CLAVES_CONFIG_SAP_ENDPOINTS)[number] =>
+  (CLAVES_CONFIG_SAP_ENDPOINTS as readonly string[]).includes(k);
 
 /**
  * Alertas por correo del flujo de viáticos (Configuración → Alertas del flujo de viáticos). Devuelve el valor ya
@@ -169,7 +168,7 @@ const CONFIG_KEYS = new Set([
   "notif_email_activo", "notif_email_destinatarios", "smtp_servidor", "smtp_puerto", "smtp_usuario",
   "smtp_password", "smtp_cifrado", "smtp_remitente", "notif_plataforma_activo", "revision_automatica_activo",
   "bloquear_folio_monto_hotel", "bloquear_autorizacion_sin_presupuesto", "sat_validacion_activa",
-  "sap_contabilizacion_activa", "sap_modo", "sap_cuentas", "pagos_hotel_desde",
+  "sap_contabilizacion_activa", "sap_modo", ...CLAVES_CONFIG_SAP_ENDPOINTS, "pagos_hotel_desde",
   ...Object.keys(ALERTAS_KEYS),
   ...Object.keys(LISTAS_KEYS),
 ]);
@@ -198,12 +197,18 @@ adminRouter.put("/config", requirePerm("configurar_montos"), async (req, res) =>
         );
         continue;
       }
+      if (esClaveSapEndpoint(k)) {
+        await exec(
+          "INSERT INTO configuracion (clave, valor) VALUES (?, CAST(? AS JSON)) ON DUPLICATE KEY UPDATE valor = VALUES(valor)",
+          [k, JSON.stringify(normalizarSapEndpoint(k, v))],
+          c,
+        );
+        continue;
+      }
       if (k === "sap_contabilizacion_activa" && typeof v !== "boolean") throw bad("El interruptor de contabilización debe ser sí o no.");
       if (k === "sap_modo" && v !== "simulado" && v !== "real") throw bad("El modo de SAP debe ser simulado o real.");
       const valor =
-        k === "sap_cuentas"
-          ? normalizarCuentasSap(v)
-          : k in LISTAS_KEYS
+        k in LISTAS_KEYS
           ? normalizarListaPalabras(v)
           : k === "smtp_remitente"
             ? limpiarNombre(v)
@@ -225,11 +230,20 @@ adminRouter.put("/config", requirePerm("configurar_montos"), async (req, res) =>
         ]);
       }
     }
-    for (const k of ["sap_contabilizacion_activa", "sap_modo", "sap_cuentas"] as const) {
-      if (k in body && JSON.stringify(antes[k] ?? null) !== JSON.stringify(k === "sap_cuentas" ? normalizarCuentasSap(body[k]) : body[k])) {
+    for (const k of ["sap_contabilizacion_activa", "sap_modo"] as const) {
+      if (k in body && JSON.stringify(antes[k] ?? null) !== JSON.stringify(body[k])) {
         await c.query("CALL sp_registrar_log(?, ?, ?, ?, ?)", [
           "config_sap", "config", k, auth.user.id,
-          JSON.stringify({ antes: antes[k] ?? null, despues: k === "sap_cuentas" ? normalizarCuentasSap(body[k]) : body[k] }),
+          JSON.stringify({ antes: antes[k] ?? null, despues: body[k] }),
+        ]);
+      }
+    }
+    // Bitácora de los endpoints de SAP (URL base y rutas): quién los cambió y cuándo.
+    for (const k of CLAVES_CONFIG_SAP_ENDPOINTS) {
+      if (k in body && JSON.stringify(antes[k] ?? null) !== JSON.stringify(normalizarSapEndpoint(k, body[k]))) {
+        await c.query("CALL sp_registrar_log(?, ?, ?, ?, ?)", [
+          "config_sap_endpoints", "config", k, auth.user.id,
+          JSON.stringify({ antes: antes[k] ?? null, despues: normalizarSapEndpoint(k, body[k]) }),
         ]);
       }
     }
@@ -263,6 +277,12 @@ adminRouter.put("/config", requirePerm("configurar_montos"), async (req, res) =>
     }
   }, auth.user.id);
   res.json(await configPublica());
+});
+
+// Prueba de conexión con SAP: por cada servicio configurado hace el GET que pide el token (X-CSRF-Token: Fetch) con las
+// credenciales del .env. Solo lectura. Devuelve si hubo token, no el token.
+adminRouter.post("/sap/probar", requirePerm("configurar_montos"), async (_req, res) => {
+  res.json({ servicios: await probarServiciosSap(await loadConfig()) });
 });
 
 // Manda ahora mismo la alerta semanal de Tesorería (prueba): respeta el interruptor de alertas y el buzón de pruebas.

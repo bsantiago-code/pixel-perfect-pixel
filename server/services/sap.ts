@@ -8,6 +8,7 @@
 //   SAP_TIMEOUT_MS (opcional) tiempo máximo de espera; 15 s por omisión.
 // La referencia (folio sin "#") viaja también como Idempotency-Key para que SAP no contabilice dos veces.
 import type { PayloadSap } from "../../src/lib/sap.ts";
+import { ENDPOINTS_SAP, urlEndpoint } from "../../src/lib/sap-endpoints.ts";
 
 export type ModoSap = "simulado" | "real";
 
@@ -69,4 +70,107 @@ export async function cancelarEnSap(referencia: string, documento: string, modo:
     return { ok: false, error: "El servicio de SAP no está configurado (falta SAP_URL en el servidor)." };
   }
   return post("/cancelar", referencia, { referencia, documento });
+}
+
+// ───────── Servicios OData de SAP (PreAlta, Anticipos): credenciales y token ─────────
+// La URL base y las rutas de los servicios se capturan en Configuración (sap_url_base, sap_ep_*). Las CREDENCIALES no
+// van a la base de datos: salen del entorno (.env.local → SAP_USUARIO / SAP_PASSWORD) y nunca se mandan al navegador.
+// Para escribir (POST) en un servicio OData SAP primero hay que pedir un token CSRF con un GET al mismo endpoint y la
+// cabecera `X-CSRF-Token: Fetch`; SAP lo devuelve en la cabecera `x-csrf-token` junto con cookies de sesión que deben
+// acompañar el POST.
+
+export function credencialesSap(): { usuario: string; password: string } | null {
+  const usuario = (process.env.SAP_USUARIO ?? "").trim();
+  const password = process.env.SAP_PASSWORD ?? "";
+  return usuario && password ? { usuario, password } : null;
+}
+
+export type ResultadoToken =
+  | { ok: true; status: number; token: string; cookies: string[] }
+  | { ok: false; status?: number; error: string };
+
+const CODIGOS_CERTIFICADO = new Set([
+  "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
+  "SELF_SIGNED_CERT_IN_CHAIN",
+  "DEPTH_ZERO_SELF_SIGNED_CERT",
+  "UNABLE_TO_GET_ISSUER_CERT_LOCALLY",
+  "CERT_HAS_EXPIRED",
+  "ERR_TLS_CERT_ALTNAME_INVALID",
+]);
+
+/** Mensaje en español para un error de red al hablar con SAP (sin datos sensibles). */
+export function errorRedSap(e: unknown): string {
+  const err = e as { name?: string; code?: string; cause?: { code?: string } };
+  const code = err?.cause?.code ?? err?.code ?? "";
+  if (err?.name === "TimeoutError" || err?.name === "AbortError" || code === "ETIMEDOUT" || code === "UND_ERR_CONNECT_TIMEOUT") {
+    return "SAP no respondió a tiempo.";
+  }
+  if (CODIGOS_CERTIFICADO.has(code)) {
+    return "El certificado del servidor SAP no es de confianza para este equipo. Instala la CA de Cklass o apunta NODE_EXTRA_CA_CERTS a su certificado.";
+  }
+  if (code === "ENOTFOUND" || code === "EAI_AGAIN") return "No se encontró el servidor de SAP (revisa la URL base o el DNS/VPN).";
+  if (code === "ECONNREFUSED" || code === "EHOSTUNREACH" || code === "ENETUNREACH" || code === "ECONNRESET") {
+    return "No se pudo comunicar con SAP (¿VPN o red interna?).";
+  }
+  return "No se pudo comunicar con SAP.";
+}
+
+/** GET de token CSRF al endpoint (OData). Nunca lanza: devuelve el motivo en español. */
+export async function obtenerToken(url: string): Promise<ResultadoToken> {
+  const cred = credencialesSap();
+  if (!cred) return { ok: false, error: "Faltan SAP_USUARIO y SAP_PASSWORD en el .env del servidor." };
+  try {
+    const resp = await fetch(url, {
+      method: "GET",
+      headers: {
+        Authorization: `Basic ${Buffer.from(`${cred.usuario}:${cred.password}`).toString("base64")}`,
+        "X-CSRF-Token": "Fetch",
+        Accept: "application/json",
+      },
+      signal: AbortSignal.timeout(timeoutMs()),
+    });
+    // El cuerpo no se usa; se descarta para liberar la conexión.
+    await resp.arrayBuffer().catch(() => undefined);
+    if (resp.status === 401) return { ok: false, status: 401, error: "SAP rechazó el usuario o la contraseña (revisa SAP_USUARIO y SAP_PASSWORD en el .env)." };
+    if (resp.status === 403) return { ok: false, status: 403, error: "El usuario de SAP no tiene autorización para este servicio." };
+    if (resp.status === 404) return { ok: false, status: 404, error: "SAP no encontró el servicio (revisa la ruta o la URL base)." };
+    if (!resp.ok) return { ok: false, status: resp.status, error: `SAP respondió HTTP ${resp.status}.` };
+    const token = resp.headers.get("x-csrf-token") ?? "";
+    if (!token || /^required$/i.test(token)) {
+      return { ok: false, status: resp.status, error: "SAP respondió sin token CSRF (el servicio no devolvió x-csrf-token)." };
+    }
+    const cookies = (resp.headers.getSetCookie?.() ?? []).map((c) => c.split(";")[0]);
+    return { ok: true, status: resp.status, token, cookies };
+  } catch (e) {
+    console.error("Token SAP sin respuesta:", e instanceof Error ? e.message : e);
+    return { ok: false, error: errorRedSap(e) };
+  }
+}
+
+export type ResultadoServicioSap = {
+  clave: string;
+  etiqueta: string;
+  tipoDocumento?: string;
+  url: string;
+  ok: boolean;
+  status?: number;
+  /** true si SAP devolvió token (el token en sí nunca sale del servidor). */
+  token: boolean;
+  ms: number;
+  error?: string;
+};
+
+/** Prueba cada servicio configurado pidiendo su token. Solo lectura; no devuelve el token ni las credenciales. */
+export async function probarServiciosSap(cfg: Record<string, unknown>): Promise<ResultadoServicioSap[]> {
+  const base = typeof cfg.sap_url_base === "string" ? cfg.sap_url_base : "";
+  return Promise.all(
+    ENDPOINTS_SAP.map(async (e): Promise<ResultadoServicioSap> => {
+      const url = urlEndpoint(base, cfg[e.config]);
+      const comun = { clave: e.clave, etiqueta: e.etiqueta, tipoDocumento: e.tipoDocumento, url };
+      if (!url) return { ...comun, ok: false, token: false, ms: 0, error: "Falta la URL base o la ruta de este servicio." };
+      const t0 = Date.now();
+      const r = await obtenerToken(url);
+      return { ...comun, ok: r.ok, status: r.status, token: r.ok, ms: Date.now() - t0, error: r.ok ? undefined : r.error };
+    }),
+  );
 }

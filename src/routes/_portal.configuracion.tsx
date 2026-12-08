@@ -11,17 +11,14 @@ import {
   useCatalogos,
   useAlmacenamiento,
   useConfig,
-  useCorreos,
-  useLogs,
   useRoles,
   useUsuarios,
   type Config,
 } from "@/lib/queries";
 import { DIAS_ALERTA } from "@/lib/alertas";
-import { CONCEPTOS_CONTABLES, CUENTAS_FIJAS, claveCuentaConcepto } from "@/lib/sap";
+import { ENDPOINTS_SAP, urlEndpoint } from "@/lib/sap-endpoints";
 import { showErrorDialog } from "@/components/ErrorDialog";
-import { Paginacion, usePaginacion } from "@/components/portal/Paginacion";
-import type { Sociedad, Role, CorreoSimulado } from "@/lib/store";
+import type { Sociedad, Role } from "@/lib/store";
 import { Switch } from "@/components/ui/switch";
 import { DateField, Modal } from "./_portal.solicitar";
 
@@ -40,18 +37,23 @@ function slugifyRole(s: string): string {
     .replace(/^_+|_+$/g, "");
 }
 
+// Resultado de la prueba de token por servicio SAP (POST /api/sap/probar). El token nunca llega al navegador.
+type ResultadoServicioSap = {
+  clave: string;
+  etiqueta: string;
+  tipoDocumento?: string;
+  url: string;
+  ok: boolean;
+  status?: number;
+  token: boolean;
+  ms: number;
+  error?: string;
+};
+
 export const Route = createFileRoute("/_portal/configuracion")({
   head: () => ({ meta: [{ title: "Configuración — CKL" }] }),
   component: Configuracion,
 });
-
-const ESTADO_CORREO: Record<string, string> = {
-  simulado: "Simulado (sin servidor SMTP)",
-  omitido: "Omitido (correos desactivados)",
-  pendiente: "Enviando…",
-  enviado: "Enviado",
-  error: "Error al enviar",
-};
 
 // Lista editable de palabras (chips): se agregan con Enter o el botón y se quitan con la X.
 function ListaPalabras({
@@ -114,118 +116,6 @@ function ListaPalabras({
   );
 }
 
-// Vista de apoyo (solo lectura): correos informativos "enviados" (simulados, aún sin
-// servidor de correo) y bitácora de eventos. Con la base de datos conectada, los logs
-// se guardan en una tabla `logs`.
-function BitacoraNotificaciones() {
-  const correos = lista(useCorreos().data);
-  // Los últimos 500 eventos (el servidor acepta hasta 1000), paginados en la tabla.
-  const logs = lista(useLogs({ limit: 500 }).data);
-  const users = lista(useUsuarios().data);
-  const [correo, setCorreo] = useState<CorreoSimulado | null>(null);
-  const nombre = (id: string | null) => users.find((u) => u.id === id)?.nombre ?? "—";
-  const fh = (iso: string) => new Date(iso).toLocaleString("es-MX", { dateStyle: "short", timeStyle: "short" });
-  const ultimosLogs = [...logs].sort((a, b) => b.fecha.localeCompare(a.fecha));
-  const { visibles: paginaCorreos, paginacion: pagCorreos } = usePaginacion(correos);
-  const { visibles: paginaLogs, paginacion: pagLogs } = usePaginacion(ultimosLogs);
-
-  return (
-    <div className="ckl-card p-5">
-      <h3 className="text-base font-semibold">Bitácora de notificaciones</h3>
-      <p className="mt-1 text-xs text-muted-foreground">
-        Correos informativos a Compras por montos manuales de hotel (simulados: aún no hay servidor de
-        correo) y eventos registrados.
-      </p>
-
-      <div className="mt-4 text-sm font-semibold">Correos ({correos.length})</div>
-      <div className="mt-2 overflow-x-auto rounded-lg border">
-        <table className="w-full text-xs">
-          <thead className="bg-secondary text-left text-muted-foreground">
-            <tr>
-              <th className="p-2">Fecha</th>
-              <th className="p-2">Para</th>
-              <th className="p-2">Asunto</th>
-              <th className="p-2">Estado</th>
-            </tr>
-          </thead>
-          <tbody>
-            {paginaCorreos.map((c) => (
-              <tr
-                key={c.id}
-                className="cursor-pointer border-t hover:bg-secondary/50"
-                onClick={() => setCorreo(c)}
-              >
-                <td className="whitespace-nowrap p-2">{fh(c.fecha)}</td>
-                <td className="p-2">{c.para}</td>
-                <td className="p-2">{c.asunto}</td>
-                <td className="p-2">{ESTADO_CORREO[c.estado] ?? c.estado}</td>
-              </tr>
-            ))}
-            {correos.length === 0 && (
-              <tr>
-                <td colSpan={4} className="p-4 text-center text-muted-foreground">
-                  Sin correos.
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-      </div>
-      <Paginacion {...pagCorreos} />
-
-      <div className="mt-5 text-sm font-semibold">Logs (últimos {ultimosLogs.length})</div>
-      <div className="mt-2 overflow-x-auto rounded-lg border">
-        <table className="w-full text-xs">
-          <thead className="bg-secondary text-left text-muted-foreground">
-            <tr>
-              <th className="p-2">Fecha</th>
-              <th className="p-2">Tipo</th>
-              <th className="p-2">Usuario</th>
-              <th className="p-2">Detalle</th>
-            </tr>
-          </thead>
-          <tbody>
-            {paginaLogs.map((l) => (
-              <tr key={l.id} className="border-t align-top">
-                <td className="whitespace-nowrap p-2">{fh(l.fecha)}</td>
-                <td className="p-2 font-mono">{l.tipo}</td>
-                <td className="p-2">{nombre(l.usuario_id)}</td>
-                <td className="max-w-[360px] break-words p-2 text-muted-foreground">
-                  {JSON.stringify(l.detalle)}
-                </td>
-              </tr>
-            ))}
-            {ultimosLogs.length === 0 && (
-              <tr>
-                <td colSpan={4} className="p-4 text-center text-muted-foreground">
-                  Sin eventos.
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-      </div>
-      <Paginacion {...pagLogs} />
-
-      {correo && (
-        <Modal onClose={() => setCorreo(null)}>
-          <h3 className="pr-6 text-base font-semibold">{correo.asunto}</h3>
-          <div className="mt-1 text-xs text-muted-foreground">
-            {correo.remitente ? `De: ${correo.remitente} · ` : ""}Para: {correo.para} · {fh(correo.fecha)} ·{" "}
-            {ESTADO_CORREO[correo.estado] ?? correo.estado}
-          </div>
-          {correo.estado === "error" && correo.detalle_error && (
-            <div className="mt-2 rounded-md border border-red-200 bg-red-50 p-2 text-xs text-red-700">
-              {correo.detalle_error}
-            </div>
-          )}
-          <pre className="mt-3 whitespace-pre-wrap rounded-md bg-secondary p-3 text-xs">{correo.cuerpo}</pre>
-        </Modal>
-      )}
-    </div>
-  );
-}
-
 function Configuracion() {
   const { hasPerm, role } = useAuth();
   const { data: config } = useConfig();
@@ -246,6 +136,16 @@ function Configuracion() {
 
   const guardarCfg = useApiMutation((c: Config) => api.put("/config", { ...c, smtp_password: c.smtp_password || undefined }), {
     onSuccess: () => toast.success("Configuración guardada."),
+  });
+  // Prueba de conexión con SAP: GET de token a cada servicio con las credenciales del .env (solo lectura).
+  const [resultadosSap, setResultadosSap] = useState<ResultadoServicioSap[] | null>(null);
+  const probarSap = useApiMutation(() => api.post<{ servicios: ResultadoServicioSap[] }>("/sap/probar"), {
+    onSuccess: (r) => {
+      setResultadosSap(r.servicios);
+      const ok = r.servicios.filter((x) => x.ok).length;
+      if (ok === r.servicios.length) toast.success(`Los ${ok} servicios de SAP respondieron con token.`);
+      else toast.warning(`${ok} de ${r.servicios.length} servicios de SAP respondieron. Revisa el detalle.`);
+    },
   });
   // Manda ya el recordatorio semanal a Tesorería (prueba); respeta el interruptor de alertas y el buzón de pruebas.
   const probarTesoreria = useApiMutation(
@@ -326,9 +226,9 @@ function Configuracion() {
 
   return (
     <div className="grid gap-5 lg:grid-cols-2">
-      <div className="ckl-card p-5">
+      <div className="ckl-card p-5 lg:col-span-2">
         <h3 className="text-base font-semibold">Montos y reglas</h3>
-        <div className="mt-4 space-y-3">
+        <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           <div><label className="ckl-label">Monto comida diario ($)</label><input type="number" className="ckl-input" value={draft.monto_comida_diario} onChange={(e) => setDraft({ ...draft, monto_comida_diario: +e.target.value })} /></div>
           <div><label className="ckl-label">Umbral Finanzas ($)</label><input type="number" className="ckl-input" value={draft.umbral_finanzas} onChange={(e) => setDraft({ ...draft, umbral_finanzas: +e.target.value })} /></div>
           <div>
@@ -344,7 +244,7 @@ function Configuracion() {
             <p className="mt-1 text-[11px] text-muted-foreground">Solo los hospedajes que empiezan en esta fecha o después aparecen en Pagos pendientes (los anteriores se pagaron con tarjeta corporativa).</p>
           </div>
           <div><label className="ckl-label">Email compras</label><input className="ckl-input" value={draft.email_compras} onChange={(e) => setDraft({ ...draft, email_compras: e.target.value })} /></div>
-          <div className="flex items-center justify-between gap-4 rounded-lg border p-3">
+          <div className="flex items-start justify-between gap-4 rounded-lg border p-3">
             <div>
               <div className="text-sm font-semibold">Bloquear folio por cambio de monto en hotel</div>
               <div className="text-xs text-muted-foreground">
@@ -370,7 +270,7 @@ function Configuracion() {
               />
             </button>
           </div>
-          <div className="flex items-center justify-between gap-4 rounded-lg border p-3">
+          <div className="flex items-start justify-between gap-4 rounded-lg border p-3">
             <div>
               <div className="text-sm font-semibold">Verificar facturas con el SAT</div>
               <div className="text-xs text-muted-foreground">
@@ -393,7 +293,7 @@ function Configuracion() {
               />
             </button>
           </div>
-          <div className="flex items-center justify-between gap-4 rounded-lg border p-3">
+          <div className="flex items-start justify-between gap-4 rounded-lg border p-3">
             <div>
               <div className="text-sm font-semibold">Bloquear autorización sin presupuesto</div>
               <div className="text-xs text-muted-foreground">
@@ -556,32 +456,127 @@ function Configuracion() {
       </div>
 
       <div className="ckl-card p-5 lg:col-span-2">
-        <div className="flex items-start justify-between gap-4">
-          <div>
-            <h3 className="text-base font-semibold">Contabilización a SAP</h3>
-            <p className="mt-1 text-xs text-muted-foreground">
-              Al compensar un viaje se envía a SAP el asiento de sus facturas: el IVA, las retenciones y los
-              importes salen del XML, y la cuenta del gasto sale del concepto del viático. Si SAP no confirma, el
-              viaje no se compensa. El folio viaja como texto, sin “#”.
-            </p>
-          </div>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={!!draft.sap_contabilizacion_activa}
-            aria-label="Contabilizar en SAP al compensar"
-            onClick={() => setDraft({ ...draft, sap_contabilizacion_activa: !draft.sap_contabilizacion_activa })}
-            className="relative mt-1 inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors"
-            style={{ background: draft.sap_contabilizacion_activa ? "var(--color-primary)" : "#ccc" }}
-          >
-            <span
-              className="inline-block h-4 w-4 transform rounded-full bg-white transition-transform"
-              style={{ transform: draft.sap_contabilizacion_activa ? "translateX(18px)" : "translateX(2px)" }}
-            />
+        <h3 className="text-base font-semibold">Integración con SAP</h3>
+        <p className="mt-1 text-xs text-muted-foreground">
+          Servicios OData de SAP que consume el portal (PreAlta y Anticipos). Hoy apuntan al ambiente de pruebas (QAS);
+          para producción solo hay que cambiar la URL base.
+        </p>
+
+        <div className="mt-4 text-sm font-semibold">Servicios SAP (OData)</div>
+        <div className="mt-2">
+          <label className="ckl-label" htmlFor="sap-base">URL base</label>
+          <input
+            id="sap-base"
+            className="ckl-input font-mono"
+            placeholder="https://servidor:puerto/sap/opu/odata/sap"
+            value={draft.sap_url_base}
+            onChange={(e) => setDraft({ ...draft, sap_url_base: e.target.value })}
+          />
+          <p className="mt-1 text-[11px] text-muted-foreground">
+            Al pasar a producción cambia solo esta URL: las rutas de cada servicio se conservan.
+          </p>
+        </div>
+        <div className="mt-3 grid gap-3 lg:grid-cols-2">
+          {ENDPOINTS_SAP.map((e) => (
+            <div key={e.clave}>
+              <label className="ckl-label" htmlFor={`sap-ep-${e.clave}`}>
+                {e.etiqueta}
+                {e.tipoDocumento && (
+                  <span className="ml-2 rounded bg-secondary px-1.5 py-0.5 text-[10px] font-semibold text-muted-foreground">
+                    Tipo de documento {e.tipoDocumento}
+                  </span>
+                )}
+              </label>
+              <input
+                id={`sap-ep-${e.clave}`}
+                className="ckl-input font-mono"
+                value={draft[e.config]}
+                onChange={(ev) => setDraft({ ...draft, [e.config]: ev.target.value })}
+              />
+              <p className="mt-1 break-all font-mono text-[11px] text-muted-foreground" data-testid={`sap-url-${e.clave}`}>
+                {urlEndpoint(draft.sap_url_base, draft[e.config]) || "—"}
+              </p>
+            </div>
+          ))}
+        </div>
+
+        <div
+          className="mt-4 rounded-md p-2 text-xs"
+          style={
+            draft.sap_credenciales?.configuradas
+              ? { background: "#D8F3DC", color: "#2D6A4F" }
+              : { background: "#FEE9EA", color: "#B5040F" }
+          }
+        >
+          {draft.sap_credenciales?.configuradas
+            ? `Credenciales tomadas del .env del servidor (usuario ${draft.sap_credenciales.usuario}). La contraseña nunca se muestra ni se guarda en la base.`
+            : "Faltan las credenciales de SAP: define SAP_USUARIO y SAP_PASSWORD en el .env del servidor y reinicia la API."}
+        </div>
+        <div className="mt-4 flex flex-wrap gap-2">
+          <button onClick={saveCfg} className="ckl-btn-primary">Guardar</button>
+          <button type="button" className="ckl-btn-outline" disabled={probarSap.isPending} onClick={() => probarSap.mutate()}>
+            {probarSap.isPending ? "Probando…" : "Probar conexión (obtener token)"}
           </button>
         </div>
-        <div className="mt-4 grid gap-3 sm:grid-cols-[14rem_1fr] sm:items-end">
-          <div>
+        <p className="mt-2 text-[11px] text-muted-foreground">
+          La prueba usa lo ya guardado (guarda antes de probar) y solo hace una consulta de token (GET) a cada servicio.
+        </p>
+        {resultadosSap && (
+          <div className="mt-3 overflow-x-auto rounded-lg border">
+            <table className="w-full text-xs">
+              <thead className="bg-secondary text-left text-muted-foreground">
+                <tr>
+                  <th className="p-2">Servicio</th>
+                  <th className="p-2">Resultado</th>
+                  <th className="p-2">Detalle</th>
+                </tr>
+              </thead>
+              <tbody>
+                {resultadosSap.map((r) => (
+                  <tr key={r.clave} className="border-t align-top">
+                    <td className="p-2 font-semibold">
+                      {r.etiqueta}
+                      {r.tipoDocumento ? ` (${r.tipoDocumento})` : ""}
+                    </td>
+                    <td className="p-2" style={{ color: r.ok ? "#2D6A4F" : "#B5040F" }}>
+                      {r.ok ? `Token obtenido · ${r.ms} ms` : "Falló"}
+                    </td>
+                    <td className="p-2 text-muted-foreground">
+                      {r.ok ? <span className="break-all font-mono">{r.url}</span> : r.error}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        <div className="mt-6 border-t pt-5">
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <div className="text-sm font-semibold">Asiento al compensar (en pausa)</div>
+              <p className="mt-1 text-xs text-muted-foreground">
+                Al compensar un viaje se puede enviar a SAP el asiento de sus facturas (IVA y retenciones del XML); las
+                cuentas contables las asigna SAP. Mientras no se defina el servicio real, el envío se simula. Si SAP no
+                confirma, el viaje no se compensa. El folio viaja como texto, sin “#”.
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={!!draft.sap_contabilizacion_activa}
+              aria-label="Contabilizar en SAP al compensar"
+              onClick={() => setDraft({ ...draft, sap_contabilizacion_activa: !draft.sap_contabilizacion_activa })}
+              className="relative mt-1 inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors"
+              style={{ background: draft.sap_contabilizacion_activa ? "var(--color-primary)" : "#ccc" }}
+            >
+              <span
+                className="inline-block h-4 w-4 transform rounded-full bg-white transition-transform"
+                style={{ transform: draft.sap_contabilizacion_activa ? "translateX(18px)" : "translateX(2px)" }}
+              />
+            </button>
+          </div>
+          <div className="mt-3 sm:w-56">
             <label className="ckl-label" htmlFor="sap-modo">Modo de envío</label>
             <select
               id="sap-modo"
@@ -593,47 +588,8 @@ function Configuracion() {
               <option value="real">Real (SAP)</option>
             </select>
           </div>
-          <p className="text-xs text-muted-foreground">
-            En modo simulado SAP “confirma” sin enviar nada y las cuentas vacías no bloquean. En modo real se
-            exige que todas las cuentas del asiento estén capturadas y que el servidor tenga la dirección del
-            servicio de SAP (SAP_URL).
-          </p>
+          <button onClick={saveCfg} className="ckl-btn-primary mt-4">Guardar</button>
         </div>
-        <div className="mt-5 text-sm font-semibold">Cuentas contables por concepto del viático</div>
-        <div className="mt-2 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {CONCEPTOS_CONTABLES.map((c) => (
-            <div key={c}>
-              <label className="ckl-label" htmlFor={`cta-${c}`}>{c}</label>
-              <input
-                id={`cta-${c}`}
-                className="ckl-input font-mono"
-                maxLength={30}
-                placeholder="Cuenta contable"
-                value={draft.sap_cuentas?.[claveCuentaConcepto(c)] ?? ""}
-                onChange={(e) =>
-                  setDraft({ ...draft, sap_cuentas: { ...draft.sap_cuentas, [claveCuentaConcepto(c)]: e.target.value } })
-                }
-              />
-            </div>
-          ))}
-        </div>
-        <div className="mt-5 text-sm font-semibold">Impuestos y contrapartida</div>
-        <div className="mt-2 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {CUENTAS_FIJAS.map((c) => (
-            <div key={c.clave}>
-              <label className="ckl-label" htmlFor={`cta-${c.clave}`}>{c.etiqueta}</label>
-              <input
-                id={`cta-${c.clave}`}
-                className="ckl-input font-mono"
-                maxLength={30}
-                placeholder="Cuenta contable"
-                value={draft.sap_cuentas?.[c.clave] ?? ""}
-                onChange={(e) => setDraft({ ...draft, sap_cuentas: { ...draft.sap_cuentas, [c.clave]: e.target.value } })}
-              />
-            </div>
-          ))}
-        </div>
-        <button onClick={saveCfg} className="ckl-btn-primary mt-4">Guardar</button>
       </div>
 
       <div className="ckl-card p-5 lg:col-span-2">
@@ -971,8 +927,6 @@ function Configuracion() {
           </div>
         </Modal>
       )}
-
-      <BitacoraNotificaciones />
 
       {editRole && (
         <Modal onClose={() => setEditRole(null)}>

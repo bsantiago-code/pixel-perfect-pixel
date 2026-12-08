@@ -84,7 +84,7 @@ export type Asiento = ResultadoPayload & {
   bloqueos: string[];
 };
 
-/** Asiento del folio + qué impide enviarlo. En modo simulado las cuentas faltantes no bloquean. Recibe el FOLIO. */
+/** Asiento del folio + qué impide enviarlo. Las cuentas contables ya no se capturan en el portal (las asigna SAP). Recibe el FOLIO. */
 export async function construirAsiento(folio: string, db?: Db): Promise<Asiento> {
   const sol = await one<R>("SELECT * FROM solicitudes WHERE folio = ?", [folio], db);
   if (!sol) throw new HttpError(404, "La solicitud no existe.");
@@ -111,8 +111,5 @@ export async function construirAsiento(folio: string, db?: Db): Promise<Asiento>
   if (!facturas.length) bloqueos.push("El folio no tiene facturas XML que contabilizar.");
   for (const a of ilegibles) bloqueos.push(`No se pudo leer el XML "${a}".`);
   if (Number(sat?.n) > 0) bloqueos.push("Hay facturas pendientes de verificar con el SAT; verifícalas antes de compensar.");
-  if (modo === "real" && r.faltantes.length) {
-    bloqueos.push(`Faltan cuentas contables en Configuración: ${r.faltantes.join(", ")}.`);
-  }
-  return { ...r, activo: contabilizacionActiva(cfg), modo, bloqueos };
+  return { ...r, faltantes: [], activo: contabilizacionActiva(cfg), modo, bloqueos };
 }

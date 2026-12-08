@@ -51,7 +51,7 @@ exigirLlave();
 try {
   console.log(validarConfigAlmacen());
 } catch (e) {
-  console.error((e as Error).message + " Ver .env.example y docs/almacenamiento-google-drive.md.");
+  console.error((e as Error).message + " Ver .env.example y docs/almacenamiento-aws-s3.md.");
   process.exit(1);
 }
 cifrarSecretosPendientes()

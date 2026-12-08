@@ -120,7 +120,7 @@ function Configuracion() {
   const { hasPerm, role } = useAuth();
   const { data: config } = useConfig();
   const { data: almacenamiento } = useAlmacenamiento();
-  // Escribe, lee y elimina un archivo de prueba en el almacén externo (Google Drive / carpeta).
+  // Escribe, lee y elimina un archivo de prueba en el almacén externo (Amazon S3 / carpeta).
   const probarAlmacen = useApiMutation(() => api.post<{ ok: boolean; detalle: string }>("/almacenamiento/probar"), {
     onSuccess: (r) => toast.success(r.detalle),
   });
@@ -598,7 +598,7 @@ function Configuracion() {
             <h3 className="text-base font-semibold">Almacenamiento de facturas</h3>
             <p className="mt-1 text-xs text-muted-foreground">
               Dónde se guardan los archivos XML y PDF de los comprobantes. Se configura con variables de
-              entorno (STORAGE_DRIVER y credenciales en .env.local); ver docs/almacenamiento-google-drive.md.
+              entorno (STORAGE_DRIVER y credenciales en .env.local); ver docs/almacenamiento-aws-s3.md.
             </p>
           </div>
           <button
@@ -614,7 +614,7 @@ function Configuracion() {
             <div>
               <div className="text-xs text-muted-foreground">Destino actual</div>
               <div className="font-semibold">
-                {{ db: "Base de datos", local: "Carpeta del servidor", drive: "Google Drive" }[almacenamiento.driver]}
+                {{ db: "Base de datos", local: "Carpeta del servidor", s3: "Amazon S3" }[almacenamiento.driver]}
               </div>
               <div className="break-all text-xs text-muted-foreground">{almacenamiento.destino}</div>
             </div>
@@ -630,7 +630,7 @@ function Configuracion() {
         )}
         {almacenamiento?.driver === "db" && (
           <p className="mt-3 rounded-md border bg-secondary p-2 text-xs text-muted-foreground">
-            Los archivos se guardan en la base de datos hasta que se configure Google Drive (o una carpeta).
+            Los archivos se guardan en la base de datos hasta que se configure Amazon S3 (o una carpeta).
           </p>
         )}
         {almacenamiento && almacenamiento.driver !== "db" && almacenamiento.archivos_en_bd > 0 && (

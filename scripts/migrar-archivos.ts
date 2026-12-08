@@ -1,5 +1,5 @@
 // Uso:  npm run storage:migrar -- [--dry-run] [--conservar] [--limite=N]
-// Mueve al almacén externo configurado (STORAGE_DRIVER=local|drive) los archivos de comprobantes que todavía
+// Mueve al almacén externo configurado (STORAGE_DRIVER=local|s3) los archivos de comprobantes que todavía
 // están en la base de datos (factura_archivos). Por cada archivo: lo sube, lo vuelve a leer para comprobar que
 // es idéntico, guarda la referencia en facturas.ruta y borra el blob (salvo --conservar).
 // Es idempotente: solo procesa las facturas sin ruta; se puede interrumpir y repetir.
@@ -15,7 +15,7 @@ const limite = Number(args.find((a) => a.startsWith("--limite="))?.split("=")[1]
 
 const almacen = almacenActivo();
 if (!almacen) {
-  console.error("STORAGE_DRIVER=db: no hay un almacén externo configurado. Define STORAGE_DRIVER=local|drive en .env.local.");
+  console.error("STORAGE_DRIVER=db: no hay un almacén externo configurado. Define STORAGE_DRIVER=local|s3 en .env.local.");
   process.exit(1);
 }
 

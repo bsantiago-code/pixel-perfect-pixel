@@ -1,5 +1,5 @@
 // Contrato común de los almacenes de archivos de comprobantes (XML/PDF/foto).
-// La referencia que se guarda en `facturas.ruta` lleva prefijo: `drive:<fileId>` o `local:<ruta relativa>`.
+// La referencia que se guarda en `facturas.ruta` lleva prefijo: `s3:<llave>` o `local:<ruta relativa>`.
 // Sin referencia (NULL) el contenido está en la base de datos (`factura_archivos`).
 
 export type ArchivoEntrada = {
@@ -12,7 +12,7 @@ export type ArchivoEntrada = {
 };
 
 export interface Almacen {
-  readonly driver: "local" | "drive";
+  readonly driver: "local" | "s3";
   /** Resumen legible del destino (sin secretos). */
   readonly destino: string;
   guardar(archivo: ArchivoEntrada): Promise<string>;

@@ -371,7 +371,7 @@ export const useLogs = (params: { entidad?: string; limit?: number } = {}, enabl
 };
 
 export type Almacenamiento = {
-  driver: "db" | "local" | "drive";
+  driver: "db" | "local" | "s3";
   destino: string;
   archivos_en_bd: number;
   archivos_en_almacen: number;

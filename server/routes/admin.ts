@@ -346,7 +346,7 @@ adminRouter.post("/config/probar-correo", requirePerm("configurar_montos"), asyn
   }
 });
 
-// ───────── almacenamiento de archivos de comprobantes (BD / carpeta local / Google Drive) ─────────
+// ───────── almacenamiento de archivos de comprobantes (BD / carpeta local / Amazon S3) ─────────
 const aHttp = (e: unknown) => (e instanceof AlmacenError ? new HttpError(e.status, e.message) : e);
 
 adminRouter.get("/almacenamiento", requirePerm("configurar_montos"), async (_req, res) => {

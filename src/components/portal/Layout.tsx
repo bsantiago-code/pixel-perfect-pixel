@@ -2,7 +2,7 @@ import { Link, Outlet, useLocation, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import {
   LayoutDashboard, FilePlus2, ListChecks, ReceiptText, BarChart3,
-  Users, ShieldCheck, Settings, Menu, Plus, X, Handshake, UserPlus, PiggyBank, Banknote, BookOpen,
+  Users, ShieldCheck, Settings, Menu, Plus, X, Handshake, UserPlus, PiggyBank, Banknote, BookOpen, LifeBuoy,
 } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { lista, useBloqueoNuevaSolicitud, usePreregistros, useSolicitudes } from "@/lib/queries";
@@ -43,6 +43,7 @@ export function PortalLayout() {
   const items: Item[] = [
     { to: "/dashboard", label: "Dashboard", icon: LayoutDashboard, section: "General" },
     { to: "/documentos", label: "Políticas y Manuales", icon: BookOpen, section: "General" },
+    { to: "/manual", label: "Manual de usuario", icon: LifeBuoy, section: "General" },
     { to: "/solicitar", label: "Solicitar viáticos", icon: FilePlus2, section: "Viáticos", perm: "solicitar" },
     { to: "/estatus", label: "Estatus", icon: ListChecks, section: "Viáticos", badge: abiertos },
     { to: "/comprobacion", label: "Comprobación", icon: ReceiptText, section: "Viáticos", perm: "comprobar" },

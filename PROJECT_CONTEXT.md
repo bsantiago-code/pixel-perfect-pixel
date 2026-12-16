@@ -29,6 +29,7 @@ Portal web (en español de México) para que empleados de Grupo Cklass **solicit
 | `src/routes/_portal.estatus.tsx` | Lista de solicitudes, autorizar/rechazar, detalle, revertir (admin) |
 | `src/routes/_portal.comprobacion.tsx` | Carga de XML/PDF por concepto, validación, no deducibles, depósito sobrante |
 | `src/routes/_portal.reportes.tsx` | Reportes/exportación |
+| `src/routes/_portal.manual.tsx` + `src/lib/manual.ts` | Manual de usuario (menú lateral → “Manual de usuario”, `/manual`): lo arma por **permisos** del rol (no por nombre), con portada, camino del viaje, pasos numerados, consejos, estados y glosario; el contenido es solo datos en `manual.ts` (si cambia una regla del portal, actualizar ahí). Imprimible a PDF |
 | `src/routes/_portal.documentos.tsx` | Políticas y Manuales (autoservicio): todos consultan/descargan; con `gestionar_documentos` se publica, edita y retira (tabla `documentos`, archivo en BD, PDF/Word/Excel/PowerPoint ≤ 25 MB; API `server/routes/documentos.ts`; migración `2026-12-politicas-manuales.sql`) |
 | `src/routes/_portal.usuarios.tsx` | CRUD de usuarios (solo admin) |
 | `src/routes/_portal.permisos.tsx` | Matriz de permisos por rol |

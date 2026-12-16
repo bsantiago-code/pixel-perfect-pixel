@@ -19,6 +19,7 @@ import { Route as PortalPresupuestosRouteImport } from './routes/_portal.presupu
 import { Route as PortalPreregistrosRouteImport } from './routes/_portal.preregistros'
 import { Route as PortalPermisosRouteImport } from './routes/_portal.permisos'
 import { Route as PortalPagosRouteImport } from './routes/_portal.pagos'
+import { Route as PortalManualRouteImport } from './routes/_portal.manual'
 import { Route as PortalEstatusRouteImport } from './routes/_portal.estatus'
 import { Route as PortalDocumentosRouteImport } from './routes/_portal.documentos'
 import { Route as PortalDashboardRouteImport } from './routes/_portal.dashboard'
@@ -75,6 +76,11 @@ const PortalPagosRoute = PortalPagosRouteImport.update({
   path: '/pagos',
   getParentRoute: () => PortalRoute,
 } as any)
+const PortalManualRoute = PortalManualRouteImport.update({
+  id: '/manual',
+  path: '/manual',
+  getParentRoute: () => PortalRoute,
+} as any)
 const PortalEstatusRoute = PortalEstatusRouteImport.update({
   id: '/estatus',
   path: '/estatus',
@@ -115,6 +121,7 @@ export interface FileRoutesByFullPath {
   '/dashboard': typeof PortalDashboardRoute
   '/documentos': typeof PortalDocumentosRoute
   '/estatus': typeof PortalEstatusRoute
+  '/manual': typeof PortalManualRoute
   '/pagos': typeof PortalPagosRoute
   '/permisos': typeof PortalPermisosRoute
   '/preregistros': typeof PortalPreregistrosRoute
@@ -132,6 +139,7 @@ export interface FileRoutesByTo {
   '/dashboard': typeof PortalDashboardRoute
   '/documentos': typeof PortalDocumentosRoute
   '/estatus': typeof PortalEstatusRoute
+  '/manual': typeof PortalManualRoute
   '/pagos': typeof PortalPagosRoute
   '/permisos': typeof PortalPermisosRoute
   '/preregistros': typeof PortalPreregistrosRoute
@@ -151,6 +159,7 @@ export interface FileRoutesById {
   '/_portal/dashboard': typeof PortalDashboardRoute
   '/_portal/documentos': typeof PortalDocumentosRoute
   '/_portal/estatus': typeof PortalEstatusRoute
+  '/_portal/manual': typeof PortalManualRoute
   '/_portal/pagos': typeof PortalPagosRoute
   '/_portal/permisos': typeof PortalPermisosRoute
   '/_portal/preregistros': typeof PortalPreregistrosRoute
@@ -170,6 +179,7 @@ export interface FileRouteTypes {
     | '/dashboard'
     | '/documentos'
     | '/estatus'
+    | '/manual'
     | '/pagos'
     | '/permisos'
     | '/preregistros'
@@ -187,6 +197,7 @@ export interface FileRouteTypes {
     | '/dashboard'
     | '/documentos'
     | '/estatus'
+    | '/manual'
     | '/pagos'
     | '/permisos'
     | '/preregistros'
@@ -205,6 +216,7 @@ export interface FileRouteTypes {
     | '/_portal/dashboard'
     | '/_portal/documentos'
     | '/_portal/estatus'
+    | '/_portal/manual'
     | '/_portal/pagos'
     | '/_portal/permisos'
     | '/_portal/preregistros'
@@ -292,6 +304,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PortalPagosRouteImport
       parentRoute: typeof PortalRoute
     }
+    '/_portal/manual': {
+      id: '/_portal/manual'
+      path: '/manual'
+      fullPath: '/manual'
+      preLoaderRoute: typeof PortalManualRouteImport
+      parentRoute: typeof PortalRoute
+    }
     '/_portal/estatus': {
       id: '/_portal/estatus'
       path: '/estatus'
@@ -344,6 +363,7 @@ interface PortalRouteChildren {
   PortalDashboardRoute: typeof PortalDashboardRoute
   PortalDocumentosRoute: typeof PortalDocumentosRoute
   PortalEstatusRoute: typeof PortalEstatusRoute
+  PortalManualRoute: typeof PortalManualRoute
   PortalPagosRoute: typeof PortalPagosRoute
   PortalPermisosRoute: typeof PortalPermisosRoute
   PortalPreregistrosRoute: typeof PortalPreregistrosRoute
@@ -360,6 +380,7 @@ const PortalRouteChildren: PortalRouteChildren = {
   PortalDashboardRoute: PortalDashboardRoute,
   PortalDocumentosRoute: PortalDocumentosRoute,
   PortalEstatusRoute: PortalEstatusRoute,
+  PortalManualRoute: PortalManualRoute,
   PortalPagosRoute: PortalPagosRoute,
   PortalPermisosRoute: PortalPermisosRoute,
   PortalPreregistrosRoute: PortalPreregistrosRoute,

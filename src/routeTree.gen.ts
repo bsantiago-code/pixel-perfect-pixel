@@ -9,96 +9,41 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './routes/__root'
-import { Route as LoginRouteImport } from './routes/login'
-import { Route as PortalRouteImport } from './routes/_portal'
 import { Route as IndexRouteImport } from './routes/index'
-import { Route as PortalUsuariosRouteImport } from './routes/_portal.usuarios'
-import { Route as PortalSolicitarRouteImport } from './routes/_portal.solicitar'
-import { Route as PortalReportesRouteImport } from './routes/_portal.reportes'
-import { Route as PortalPresupuestosRouteImport } from './routes/_portal.presupuestos'
-import { Route as PortalPreregistrosRouteImport } from './routes/_portal.preregistros'
-import { Route as PortalPermisosRouteImport } from './routes/_portal.permisos'
-import { Route as PortalPagosRouteImport } from './routes/_portal.pagos'
-import { Route as PortalManualRouteImport } from './routes/_portal.manual'
-import { Route as PortalEstatusRouteImport } from './routes/_portal.estatus'
-import { Route as PortalDocumentosRouteImport } from './routes/_portal.documentos'
-import { Route as PortalDashboardRouteImport } from './routes/_portal.dashboard'
-import { Route as PortalConveniosRouteImport } from './routes/_portal.convenios'
-import { Route as PortalConfiguracionRouteImport } from './routes/_portal.configuracion'
+import { Route as PortalRouteImport } from './routes/_portal'
+import { Route as LoginRouteImport } from './routes/login'
 import { Route as PortalComprobacionRouteImport } from './routes/_portal.comprobacion'
+import { Route as PortalConfiguracionRouteImport } from './routes/_portal.configuracion'
+import { Route as PortalConveniosRouteImport } from './routes/_portal.convenios'
+import { Route as PortalDashboardRouteImport } from './routes/_portal.dashboard'
+import { Route as PortalDocumentosRouteImport } from './routes/_portal.documentos'
+import { Route as PortalEstatusRouteImport } from './routes/_portal.estatus'
+import { Route as PortalManualRouteImport } from './routes/_portal.manual'
+import { Route as PortalPagosRouteImport } from './routes/_portal.pagos'
+import { Route as PortalPermisosRouteImport } from './routes/_portal.permisos'
+import { Route as PortalPreregistrosRouteImport } from './routes/_portal.preregistros'
+import { Route as PortalPresupuestosRouteImport } from './routes/_portal.presupuestos'
+import { Route as PortalReportesRouteImport } from './routes/_portal.reportes'
+import { Route as PortalSolicitarRouteImport } from './routes/_portal.solicitar'
+import { Route as PortalUsuariosRouteImport } from './routes/_portal.usuarios'
 
-const LoginRoute = LoginRouteImport.update({
-  id: '/login',
-  path: '/login',
+const IndexRoute = IndexRouteImport.update({
+  id: '/',
+  path: '/',
   getParentRoute: () => rootRouteImport,
 } as any)
 const PortalRoute = PortalRouteImport.update({
   id: '/_portal',
   getParentRoute: () => rootRouteImport,
 } as any)
-const IndexRoute = IndexRouteImport.update({
-  id: '/',
-  path: '/',
+const LoginRoute = LoginRouteImport.update({
+  id: '/login',
+  path: '/login',
   getParentRoute: () => rootRouteImport,
 } as any)
-const PortalUsuariosRoute = PortalUsuariosRouteImport.update({
-  id: '/usuarios',
-  path: '/usuarios',
-  getParentRoute: () => PortalRoute,
-} as any)
-const PortalSolicitarRoute = PortalSolicitarRouteImport.update({
-  id: '/solicitar',
-  path: '/solicitar',
-  getParentRoute: () => PortalRoute,
-} as any)
-const PortalReportesRoute = PortalReportesRouteImport.update({
-  id: '/reportes',
-  path: '/reportes',
-  getParentRoute: () => PortalRoute,
-} as any)
-const PortalPresupuestosRoute = PortalPresupuestosRouteImport.update({
-  id: '/presupuestos',
-  path: '/presupuestos',
-  getParentRoute: () => PortalRoute,
-} as any)
-const PortalPreregistrosRoute = PortalPreregistrosRouteImport.update({
-  id: '/preregistros',
-  path: '/preregistros',
-  getParentRoute: () => PortalRoute,
-} as any)
-const PortalPermisosRoute = PortalPermisosRouteImport.update({
-  id: '/permisos',
-  path: '/permisos',
-  getParentRoute: () => PortalRoute,
-} as any)
-const PortalPagosRoute = PortalPagosRouteImport.update({
-  id: '/pagos',
-  path: '/pagos',
-  getParentRoute: () => PortalRoute,
-} as any)
-const PortalManualRoute = PortalManualRouteImport.update({
-  id: '/manual',
-  path: '/manual',
-  getParentRoute: () => PortalRoute,
-} as any)
-const PortalEstatusRoute = PortalEstatusRouteImport.update({
-  id: '/estatus',
-  path: '/estatus',
-  getParentRoute: () => PortalRoute,
-} as any)
-const PortalDocumentosRoute = PortalDocumentosRouteImport.update({
-  id: '/documentos',
-  path: '/documentos',
-  getParentRoute: () => PortalRoute,
-} as any)
-const PortalDashboardRoute = PortalDashboardRouteImport.update({
-  id: '/dashboard',
-  path: '/dashboard',
-  getParentRoute: () => PortalRoute,
-} as any)
-const PortalConveniosRoute = PortalConveniosRouteImport.update({
-  id: '/convenios',
-  path: '/convenios',
+const PortalComprobacionRoute = PortalComprobacionRouteImport.update({
+  id: '/comprobacion',
+  path: '/comprobacion',
   getParentRoute: () => PortalRoute,
 } as any)
 const PortalConfiguracionRoute = PortalConfiguracionRouteImport.update({
@@ -106,9 +51,64 @@ const PortalConfiguracionRoute = PortalConfiguracionRouteImport.update({
   path: '/configuracion',
   getParentRoute: () => PortalRoute,
 } as any)
-const PortalComprobacionRoute = PortalComprobacionRouteImport.update({
-  id: '/comprobacion',
-  path: '/comprobacion',
+const PortalConveniosRoute = PortalConveniosRouteImport.update({
+  id: '/convenios',
+  path: '/convenios',
+  getParentRoute: () => PortalRoute,
+} as any)
+const PortalDashboardRoute = PortalDashboardRouteImport.update({
+  id: '/dashboard',
+  path: '/dashboard',
+  getParentRoute: () => PortalRoute,
+} as any)
+const PortalDocumentosRoute = PortalDocumentosRouteImport.update({
+  id: '/documentos',
+  path: '/documentos',
+  getParentRoute: () => PortalRoute,
+} as any)
+const PortalEstatusRoute = PortalEstatusRouteImport.update({
+  id: '/estatus',
+  path: '/estatus',
+  getParentRoute: () => PortalRoute,
+} as any)
+const PortalManualRoute = PortalManualRouteImport.update({
+  id: '/manual',
+  path: '/manual',
+  getParentRoute: () => PortalRoute,
+} as any)
+const PortalPagosRoute = PortalPagosRouteImport.update({
+  id: '/pagos',
+  path: '/pagos',
+  getParentRoute: () => PortalRoute,
+} as any)
+const PortalPermisosRoute = PortalPermisosRouteImport.update({
+  id: '/permisos',
+  path: '/permisos',
+  getParentRoute: () => PortalRoute,
+} as any)
+const PortalPreregistrosRoute = PortalPreregistrosRouteImport.update({
+  id: '/preregistros',
+  path: '/preregistros',
+  getParentRoute: () => PortalRoute,
+} as any)
+const PortalPresupuestosRoute = PortalPresupuestosRouteImport.update({
+  id: '/presupuestos',
+  path: '/presupuestos',
+  getParentRoute: () => PortalRoute,
+} as any)
+const PortalReportesRoute = PortalReportesRouteImport.update({
+  id: '/reportes',
+  path: '/reportes',
+  getParentRoute: () => PortalRoute,
+} as any)
+const PortalSolicitarRoute = PortalSolicitarRouteImport.update({
+  id: '/solicitar',
+  path: '/solicitar',
+  getParentRoute: () => PortalRoute,
+} as any)
+const PortalUsuariosRoute = PortalUsuariosRouteImport.update({
+  id: '/usuarios',
+  path: '/usuarios',
   getParentRoute: () => PortalRoute,
 } as any)
 
@@ -234,11 +234,11 @@ export interface RootRouteChildren {
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
-    '/login': {
-      id: '/login'
-      path: '/login'
-      fullPath: '/login'
-      preLoaderRoute: typeof LoginRouteImport
+    '/': {
+      id: '/'
+      path: '/'
+      fullPath: '/'
+      preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/_portal': {
@@ -248,95 +248,18 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PortalRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/': {
-      id: '/'
-      path: '/'
-      fullPath: '/'
-      preLoaderRoute: typeof IndexRouteImport
+    '/login': {
+      id: '/login'
+      path: '/login'
+      fullPath: '/login'
+      preLoaderRoute: typeof LoginRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/_portal/usuarios': {
-      id: '/_portal/usuarios'
-      path: '/usuarios'
-      fullPath: '/usuarios'
-      preLoaderRoute: typeof PortalUsuariosRouteImport
-      parentRoute: typeof PortalRoute
-    }
-    '/_portal/solicitar': {
-      id: '/_portal/solicitar'
-      path: '/solicitar'
-      fullPath: '/solicitar'
-      preLoaderRoute: typeof PortalSolicitarRouteImport
-      parentRoute: typeof PortalRoute
-    }
-    '/_portal/reportes': {
-      id: '/_portal/reportes'
-      path: '/reportes'
-      fullPath: '/reportes'
-      preLoaderRoute: typeof PortalReportesRouteImport
-      parentRoute: typeof PortalRoute
-    }
-    '/_portal/presupuestos': {
-      id: '/_portal/presupuestos'
-      path: '/presupuestos'
-      fullPath: '/presupuestos'
-      preLoaderRoute: typeof PortalPresupuestosRouteImport
-      parentRoute: typeof PortalRoute
-    }
-    '/_portal/preregistros': {
-      id: '/_portal/preregistros'
-      path: '/preregistros'
-      fullPath: '/preregistros'
-      preLoaderRoute: typeof PortalPreregistrosRouteImport
-      parentRoute: typeof PortalRoute
-    }
-    '/_portal/permisos': {
-      id: '/_portal/permisos'
-      path: '/permisos'
-      fullPath: '/permisos'
-      preLoaderRoute: typeof PortalPermisosRouteImport
-      parentRoute: typeof PortalRoute
-    }
-    '/_portal/pagos': {
-      id: '/_portal/pagos'
-      path: '/pagos'
-      fullPath: '/pagos'
-      preLoaderRoute: typeof PortalPagosRouteImport
-      parentRoute: typeof PortalRoute
-    }
-    '/_portal/manual': {
-      id: '/_portal/manual'
-      path: '/manual'
-      fullPath: '/manual'
-      preLoaderRoute: typeof PortalManualRouteImport
-      parentRoute: typeof PortalRoute
-    }
-    '/_portal/estatus': {
-      id: '/_portal/estatus'
-      path: '/estatus'
-      fullPath: '/estatus'
-      preLoaderRoute: typeof PortalEstatusRouteImport
-      parentRoute: typeof PortalRoute
-    }
-    '/_portal/documentos': {
-      id: '/_portal/documentos'
-      path: '/documentos'
-      fullPath: '/documentos'
-      preLoaderRoute: typeof PortalDocumentosRouteImport
-      parentRoute: typeof PortalRoute
-    }
-    '/_portal/dashboard': {
-      id: '/_portal/dashboard'
-      path: '/dashboard'
-      fullPath: '/dashboard'
-      preLoaderRoute: typeof PortalDashboardRouteImport
-      parentRoute: typeof PortalRoute
-    }
-    '/_portal/convenios': {
-      id: '/_portal/convenios'
-      path: '/convenios'
-      fullPath: '/convenios'
-      preLoaderRoute: typeof PortalConveniosRouteImport
+    '/_portal/comprobacion': {
+      id: '/_portal/comprobacion'
+      path: '/comprobacion'
+      fullPath: '/comprobacion'
+      preLoaderRoute: typeof PortalComprobacionRouteImport
       parentRoute: typeof PortalRoute
     }
     '/_portal/configuracion': {
@@ -346,11 +269,88 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PortalConfiguracionRouteImport
       parentRoute: typeof PortalRoute
     }
-    '/_portal/comprobacion': {
-      id: '/_portal/comprobacion'
-      path: '/comprobacion'
-      fullPath: '/comprobacion'
-      preLoaderRoute: typeof PortalComprobacionRouteImport
+    '/_portal/convenios': {
+      id: '/_portal/convenios'
+      path: '/convenios'
+      fullPath: '/convenios'
+      preLoaderRoute: typeof PortalConveniosRouteImport
+      parentRoute: typeof PortalRoute
+    }
+    '/_portal/dashboard': {
+      id: '/_portal/dashboard'
+      path: '/dashboard'
+      fullPath: '/dashboard'
+      preLoaderRoute: typeof PortalDashboardRouteImport
+      parentRoute: typeof PortalRoute
+    }
+    '/_portal/documentos': {
+      id: '/_portal/documentos'
+      path: '/documentos'
+      fullPath: '/documentos'
+      preLoaderRoute: typeof PortalDocumentosRouteImport
+      parentRoute: typeof PortalRoute
+    }
+    '/_portal/estatus': {
+      id: '/_portal/estatus'
+      path: '/estatus'
+      fullPath: '/estatus'
+      preLoaderRoute: typeof PortalEstatusRouteImport
+      parentRoute: typeof PortalRoute
+    }
+    '/_portal/manual': {
+      id: '/_portal/manual'
+      path: '/manual'
+      fullPath: '/manual'
+      preLoaderRoute: typeof PortalManualRouteImport
+      parentRoute: typeof PortalRoute
+    }
+    '/_portal/pagos': {
+      id: '/_portal/pagos'
+      path: '/pagos'
+      fullPath: '/pagos'
+      preLoaderRoute: typeof PortalPagosRouteImport
+      parentRoute: typeof PortalRoute
+    }
+    '/_portal/permisos': {
+      id: '/_portal/permisos'
+      path: '/permisos'
+      fullPath: '/permisos'
+      preLoaderRoute: typeof PortalPermisosRouteImport
+      parentRoute: typeof PortalRoute
+    }
+    '/_portal/preregistros': {
+      id: '/_portal/preregistros'
+      path: '/preregistros'
+      fullPath: '/preregistros'
+      preLoaderRoute: typeof PortalPreregistrosRouteImport
+      parentRoute: typeof PortalRoute
+    }
+    '/_portal/presupuestos': {
+      id: '/_portal/presupuestos'
+      path: '/presupuestos'
+      fullPath: '/presupuestos'
+      preLoaderRoute: typeof PortalPresupuestosRouteImport
+      parentRoute: typeof PortalRoute
+    }
+    '/_portal/reportes': {
+      id: '/_portal/reportes'
+      path: '/reportes'
+      fullPath: '/reportes'
+      preLoaderRoute: typeof PortalReportesRouteImport
+      parentRoute: typeof PortalRoute
+    }
+    '/_portal/solicitar': {
+      id: '/_portal/solicitar'
+      path: '/solicitar'
+      fullPath: '/solicitar'
+      preLoaderRoute: typeof PortalSolicitarRouteImport
+      parentRoute: typeof PortalRoute
+    }
+    '/_portal/usuarios': {
+      id: '/_portal/usuarios'
+      path: '/usuarios'
+      fullPath: '/usuarios'
+      preLoaderRoute: typeof PortalUsuariosRouteImport
       parentRoute: typeof PortalRoute
     }
   }

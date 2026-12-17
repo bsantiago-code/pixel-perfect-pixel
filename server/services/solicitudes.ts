@@ -117,7 +117,9 @@ function validar(input: SolicitudInput, hoyIso: string, catalogo: R[]) {
         cat ? { tarifa_base: Number(cat.tarifa_base), tarifa_doble: cat.tarifa_doble as number | null } : undefined,
         h.tipo_habitacion,
       );
-      if (h.manual && h.monto !== pred && !h.motivo_cambio?.trim()) {
+      // El servidor decide si es manual (monto distinto a la tarifa del catálogo); no se confía en el cliente.
+      h.manual = h.monto !== pred;
+      if (h.manual && !h.motivo_cambio?.trim()) {
         throw bad(`Captura el motivo del cambio de monto del hotel ${hi + 1} en el destino ${i + 1}.`);
       }
     });
@@ -243,7 +245,8 @@ export async function guardarSolicitud(auth: Auth, editId: string | null, raw: u
           cat ? { tarifa_base: Number(cat.tarifa_base), tarifa_doble: cat.tarifa_doble as number | null } : undefined,
           h.tipo_habitacion,
         );
-        const cambia = h.manual && h.monto !== pred;
+        const cambia = h.monto !== pred;
+        h.manual = cambia;
         const motivoCambio = cambia ? h.motivo_cambio?.trim() || null : null;
         const hId = h.id && !(await one("SELECT 1 FROM destino_hoteles WHERE id = ?", [h.id], c)) ? h.id : newId("hh_");
         await exec(

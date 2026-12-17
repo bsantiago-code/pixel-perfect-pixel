@@ -81,7 +81,7 @@ solicitudesRouter.get("/solicitudes/:id", async (req, res) => {
 });
 
 // ───────── alta / edición / baja ─────────
-solicitudesRouter.post("/solicitudes", async (req, res) => {
+solicitudesRouter.post("/solicitudes", requirePerm("solicitar"), async (req, res) => {
   const out = await guardarSolicitud(me(req), null, req.body);
   res.status(201).json(out);
 });

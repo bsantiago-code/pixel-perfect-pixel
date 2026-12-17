@@ -40,7 +40,7 @@ DROP PROCEDURE IF EXISTS sp_reactivar_convenio;
 DROP PROCEDURE IF EXISTS sp_gasto_por_concepto;
 DROP PROCEDURE IF EXISTS sp_validar_presupuesto;
 
-DROP TABLE IF EXISTS alertas_programadas, documentos, pagos_hotel, contabilizaciones, factura_desglose, deposito_archivos, depositos_sobrante, presupuestos,
+DROP TABLE IF EXISTS verificaciones_correo, alertas_programadas,documentos, pagos_hotel, contabilizaciones, factura_desglose, deposito_archivos, depositos_sobrante, presupuestos,
   compensaciones, logs, correos, revisiones_monto, convenios, factura_archivos, facturas,
   comprobantes_gasto, notas, autorizaciones, destino_vales, destino_transportes, destino_hoteles,
   solicitud_destinos, solicitudes, sesiones, reset_codes, prealta_archivos, prealtas, usuarios, folio_contador,
@@ -199,6 +199,17 @@ CREATE TABLE reset_codes (
   KEY ix_reset_user (user_id, used),
   CONSTRAINT fk_reset_usuario FOREIGN KEY (user_id) REFERENCES usuarios (id) ON DELETE CASCADE
 ) ENGINE=InnoDB;
+
+CREATE TABLE verificaciones_correo (
+  id          VARCHAR(40)  NOT NULL,
+  correo      VARCHAR(150) NOT NULL COMMENT 'En minúsculas',
+  code        VARCHAR(64)  NOT NULL COMMENT 'HMAC-SHA256 del código de 6 dígitos (el código en claro no se guarda)',
+  created_at  DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  intentos    INT          NOT NULL DEFAULT 0,
+  used        TINYINT(1)   NOT NULL DEFAULT 0,
+  PRIMARY KEY (id),
+  KEY ix_verif_correo (correo, used)
+) ENGINE=InnoDB COMMENT='Códigos para verificar el correo en el Pre-Registro público';
 
 CREATE TABLE sesiones (
   user_id     VARCHAR(40) NOT NULL,

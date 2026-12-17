@@ -122,7 +122,15 @@ const preregistroSchema = z.object({
     .default(""),
   sociedad: z.string().trim().min(1, "Selecciona tu sociedad."),
   password: z.string().min(1, "Captura una contraseña."),
+  codigo: z.string().trim().regex(/^\d{6}$/, "Captura el código de 6 dígitos que enviamos a tu correo."),
 });
+
+// Verificación del correo: se envía un código de 6 dígitos y POST /prealtas lo exige.
+const VERIF_TTL_MIN = 10;
+const VERIF_MAX_INTENTOS = 5;
+const VERIF_ESPERA_SEG = 60;
+const MAX_CODIGOS_POR_HORA_IP = 30;
+const codigosPorIp = new Map<string, number[]>();
 
 // Freno básico contra abuso: cada cuenta creada genera un correo a Finanzas. Solo cuentan los pre-registros que
 // realmente se crearon (equivocarse en el formulario no gasta el cupo). Nota: detrás del proxy de Vite/Nitro todas
@@ -159,6 +167,46 @@ const uploadCaratula = multer({
   limits: { fileSize: CARATULA_MAX_BYTES, files: 1 },
 });
 
+authRouter.post("/prealtas/verificar-correo", async (req, res) => {
+  const ip = req.ip ?? "desconocida";
+  const { correo: crudo } = z
+    .object({ correo: z.string().trim().email("El correo no es válido.").max(150) })
+    .parse(req.body);
+  const correo = crudo.toLowerCase();
+  const recientes = (codigosPorIp.get(ip) ?? []).filter((t) => Date.now() - t < 3_600_000);
+  if (recientes.length >= MAX_CODIGOS_POR_HORA_IP) {
+    throw new HttpError(429, "Se solicitaron demasiados códigos desde esta red. Intenta de nuevo más tarde.");
+  }
+  if (await one("SELECT 1 FROM usuarios WHERE LOWER(correo) = ? LIMIT 1", [correo])) {
+    throw new HttpError(409, "Ya existe una cuenta con ese correo. Inicia sesión o recupera tu contraseña.");
+  }
+  const previo = await one(
+    `SELECT 1 FROM verificaciones_correo
+      WHERE correo = ? AND created_at >= DATE_SUB(NOW(3), INTERVAL ${VERIF_ESPERA_SEG} SECOND) LIMIT 1`,
+    [correo],
+  );
+  if (previo) throw new HttpError(429, `Espera ${VERIF_ESPERA_SEG} segundos antes de pedir otro código.`);
+
+  const code = String(randomInt(100000, 1000000));
+  const id = newId("vc_");
+  const pendientes = await tx(async (c) => {
+    await exec("INSERT INTO verificaciones_correo (id, correo, code) VALUES (?, ?, ?)", [id, correo, huellaCodigo(code)], c);
+    return encolarCorreos(c, {
+      destinatarios: [{ id: "", correo }],
+      asunto: "Código de verificación — Portal de Viáticos CKL",
+      referencia: id,
+      cuerpo: [
+        `Tu código de verificación es: ${code}`,
+        "",
+        `Es válido por ${VERIF_TTL_MIN} minutos. Si no solicitaste tu registro en el Portal de Viáticos CKL, ignora este mensaje.`,
+      ].join("\n"),
+    });
+  });
+  codigosPorIp.set(ip, [...recientes, Date.now()]);
+  despacharCorreos(pendientes);
+  res.json({ ok: true }); // el código nunca viaja en la respuesta: solo llega al correo
+});
+
 authRouter.post("/prealtas", uploadCaratula.single("caratula"), async (req, res) => {
   limitarPreregistros(req.ip ?? "desconocida");
   const f = preregistroSchema.parse(req.body);
@@ -189,7 +237,23 @@ authRouter.post("/prealtas", uploadCaratula.single("caratula"), async (req, res)
   const usuarioId = newId("u_");
   const prealtaId = newId("pa_");
   const hash = await hashPassword(f.password);
+
+  // El correo debe haberse verificado: código vigente, sin agotar intentos y sin usar. Los intentos fallidos se
+  // cuentan fuera de la transacción para que no se deshagan al rechazar.
+  const verif = await one<{ id: string; code: string; intentos: number }>(
+    `SELECT id, code, intentos FROM verificaciones_correo
+      WHERE correo = ? AND used = 0 AND intentos < ?
+        AND created_at >= DATE_SUB(NOW(3), INTERVAL ${VERIF_TTL_MIN} MINUTE)
+      ORDER BY created_at DESC LIMIT 1`,
+    [f.correo.toLowerCase(), VERIF_MAX_INTENTOS],
+  );
+  if (!verif || verif.code !== huellaCodigo(f.codigo)) {
+    if (verif) await exec("UPDATE verificaciones_correo SET intentos = intentos + 1 WHERE id = ?", [verif.id]);
+    throw bad("Código de verificación inválido o expirado. Solicita uno nuevo.");
+  }
   const pendientes = await tx(async (c) => {
+    const usado = await exec("UPDATE verificaciones_correo SET used = 1 WHERE id = ? AND used = 0", [verif.id], c);
+    if (!usado.affectedRows) throw bad("Código de verificación inválido o expirado. Solicita uno nuevo.");
     await exec(
       `INSERT INTO usuarios (id, nombre, correo, password, rfc, rol_id, empresa, jefe_id, activo, autorizado_viajar, initials)
        VALUES (?, ?, ?, ?, ?, ?, ?, NULL, 1, 0, ?)`,

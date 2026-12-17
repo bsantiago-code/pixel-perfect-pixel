@@ -160,8 +160,18 @@ function PreAltaForm({ onBack }: { onBack: () => void }) {
   const sociedades = lista(socData);
   const [f, setF] = useState({
     nombre: "", correo: "", rfc: "", banco: "", cuenta: "", clabe: "",
-    sociedad: "", password: "", confirm: "",
+    sociedad: "", password: "", confirm: "", codigo: "",
   });
+  const [codigoEnviadoA, setCodigoEnviadoA] = useState("");
+  const enviarCodigo = useApiMutation(
+    () => api.post("/prealtas/verificar-correo", { correo: f.correo.trim() }),
+    {
+      onSuccess: () => {
+        setCodigoEnviadoA(f.correo.trim().toLowerCase());
+        toast.success(`Enviamos un código de 6 dígitos a ${f.correo.trim()}. Vence en 10 minutos.`);
+      },
+    },
+  );
   const [caratula, setCaratula] = useState<File | null>(null);
   const set = (k: string, v: string) => setF((s) => ({ ...s, [k]: v }));
   const sociedadSel = f.sociedad || sociedades[0]?.nombre || "";
@@ -215,6 +225,10 @@ function PreAltaForm({ onBack }: { onBack: () => void }) {
       showErrorDialog("La contraseña es demasiado común o fácil de adivinar.");
       return;
     }
+    if (!/^\d{6}$/.test(f.codigo.trim())) {
+      showErrorDialog("Verifica tu correo: pulsa “Enviar código” y captura el código de 6 dígitos que recibas.");
+      return;
+    }
     if (!clabe.ok) {
       showErrorDialog(clabe.error);
       return;
@@ -250,6 +264,31 @@ function PreAltaForm({ onBack }: { onBack: () => void }) {
             <input className="ckl-input" value={f[k]} onChange={(e) => set(k, e.target.value)} />
           </div>
         ))}
+        <div className="col-span-2">
+          <label className="ckl-label">Código de verificación del correo *</label>
+          <div className="flex gap-2">
+            <input
+              className="ckl-input font-mono tracking-widest"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              maxLength={6}
+              placeholder="6 dígitos"
+              value={f.codigo}
+              onChange={(e) => set("codigo", e.target.value.replace(/\D/g, ""))}
+            />
+            <button
+              type="button"
+              className="ckl-btn-outline shrink-0"
+              disabled={enviarCodigo.isPending || !f.correo.trim()}
+              onClick={() => enviarCodigo.mutate()}
+            >
+              {enviarCodigo.isPending ? "Enviando…" : codigoEnviadoA ? "Reenviar código" : "Enviar código"}
+            </button>
+          </div>
+          <p className="mt-1 text-xs text-muted-foreground">
+            Confirma que el correo es tuyo: te enviamos un código para capturarlo aquí.
+          </p>
+        </div>
         <div className="col-span-2 mt-1 border-t pt-3">
           <p className="text-sm font-semibold">Validación bancaria</p>
           <p className="text-xs text-muted-foreground">

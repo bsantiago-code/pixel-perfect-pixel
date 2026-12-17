@@ -461,15 +461,23 @@ adminRouter.get("/usuarios", async (req, res) => {
   // Admin/Finanzas/Compras/Gestor (ver_todo) y quien gestiona usuarios ven el directorio completo. El Jefe
   // Inmediato solo a su equipo (ver scopeUsuariosEquipo); a los demás que aparecen en sus folios
   // (autorizadores, Compras) se les entrega solo el nombre, sin correo ni RFC.
-  if (esAlcanceEquipo(auth) && !auth.role.permisos.gestionar_usuarios) {
+  const { permisos } = auth.role;
+  if (permisos.ver_todo || permisos.gestionar_usuarios) {
+    const list = await rows<R>(`SELECT ${COLS} FROM usuarios ORDER BY nombre`);
+    res.json(list.map(toAuthUser));
+    return;
+  }
+  if (esAlcanceEquipo(auth)) {
     const sc = scopeUsuariosEquipo(auth);
     const list = await rows<R>(`SELECT ${COLS} FROM usuarios u WHERE ${sc.sql} ORDER BY u.nombre`, sc.params);
     const equipo = (u: R) => u.id === auth.user.id || u.jefe_id === auth.user.id || u.id === auth.user.jefe_id;
     res.json(list.map((u) => toAuthUser(equipo(u) ? u : { ...u, correo: "", rfc: "", jefe_id: null })));
     return;
   }
+  // Resto de roles (p. ej. usuario): solo nombres para poder mostrar autorizadores, etc.; datos de contacto
+  // únicamente del propio registro.
   const list = await rows<R>(`SELECT ${COLS} FROM usuarios ORDER BY nombre`);
-  res.json(list.map(toAuthUser));
+  res.json(list.map((u) => toAuthUser(u.id === auth.user.id ? u : { ...u, correo: "", rfc: "", jefe_id: null })));
 });
 
 const userSchema = z.object({

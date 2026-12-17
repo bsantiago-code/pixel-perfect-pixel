@@ -32,6 +32,10 @@ There is no test suite configured in this repo currently.
 
 ### Stack
 
+Secrets: never in git (`.env.local` is ignored); scan with gitleaks per [docs/seguridad-secretos.md](docs/seguridad-secretos.md) (`.gitleaks.toml`). The login's demo-accounts block shows only in dev or with `VITE_MOSTRAR_DEMO=true` at build time.
+
+Dependency security: see [docs/seguridad-dependencias.md](docs/seguridad-dependencias.md) — `npm audit` is at 0. TanStack Start stays on the 1.168.x line (1.169+ needs Vite 8) and `xlsx` comes from the vendored SheetJS tarball `vendor/xlsx-0.20.3.tgz` (the npm package is unpatched).
+
 TanStack Start + TanStack Router (file-based routing) + TanStack Query, React 19, Tailwind CSS v4, shadcn/ui (Radix primitives), built with nitro for a Node server (`node-server` preset; Node 22). Vite plugins (tanstackStart, viteReact, tailwindcss, tsConfigPaths, and nitro for `build` only) are wired explicitly in [vite.config.ts](vite.config.ts); `tanstackStart` redirects the server entry to `src/server.ts`. In dev Vite proxies `/api` to the Express API; in the built Node server a nitro `routeRules` proxy does the same (`API_PORT`, default 3001). The back end is a separate Express app in [server/](server/) on top of MySQL 8.4.
 
 ### Routing (file-based, TanStack Router)

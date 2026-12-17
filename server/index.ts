@@ -25,8 +25,13 @@ app.use(express.json({ limit: "1mb" }));
 app.use(cookieParser());
 
 app.get("/api/health", async (_req, res) => {
-  const [r] = await getPool().query("SELECT VERSION() AS version, DATABASE() AS db");
-  res.json({ ok: true, ...(r as object[])[0] });
+  // Público: solo informa si la API y la base responden; nunca versión ni nombre de la base.
+  try {
+    await getPool().query("SELECT 1");
+    res.json({ ok: true });
+  } catch {
+    res.status(503).json({ ok: false });
+  }
 });
 
 // Rutas públicas (login, reset, pre-registro) y autenticadas.

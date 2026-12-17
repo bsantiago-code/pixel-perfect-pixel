@@ -84,8 +84,17 @@ async function configPublica(): Promise<Record<string, unknown>> {
   return cfg;
 }
 
-adminRouter.get("/config", async (_req, res) => {
-  res.json(await configPublica());
+// Parámetros que usan las pantallas de cualquier rol (solicitar, estatus, dashboard). El resto de la configuración
+// (SMTP, SAP, alertas…) solo se entrega a quien tiene `configurar_montos`.
+const CONFIG_PARA_TODOS = ["monto_comida_diario", "umbral_finanzas", "dias_comprobacion_atrasada"] as const;
+
+adminRouter.get("/config", async (req, res) => {
+  if (me(req).role.permisos.configurar_montos) {
+    res.json(await configPublica());
+    return;
+  }
+  const cfg = await loadConfig();
+  res.json(Object.fromEntries(CONFIG_PARA_TODOS.filter((k) => k in cfg).map((k) => [k, cfg[k]])));
 });
 
 // Palabras prohibidas en facturas (alcohol, tabaco, higiene). Si la clave aún no existe en la BD se usan las de código.

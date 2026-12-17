@@ -174,6 +174,7 @@ function Estatus() {
   // Botón "Compensar viaje": permiso compensar_viaje, folio comprobado al 100 %, validado y aún sin compensar.
   const puedeCompensar = (s: Solicitud) =>
     hasPerm("compensar_viaje") &&
+    s.user_id !== user?.id && // nadie compensa su propio viaje (el servidor también lo impide)
     s.estatus === "Cerrado" &&
     estaComprobado(s.folio) &&
     estaValidado(s.folio) &&

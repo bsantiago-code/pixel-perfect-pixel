@@ -224,8 +224,9 @@ export function requiereAccion(
   const { userId, permisos, umbral, comprobado, validado, compensado } = ctx;
   if (compensado) return false; // viaje cerrado: ya no requiere acción de nadie
   if (pasoAutorizacion(s, userId, permisos, umbral)) return true;
-  if (permisos?.validar_comprobacion && s.estatus === "Cerrado" && comprobado && !validado) return true;
-  if (permisos?.compensar_viaje && s.estatus === "Cerrado" && comprobado && validado) return true;
+  const ajeno = s.user_id !== userId; // nadie valida ni compensa su propio viaje
+  if (ajeno && permisos?.validar_comprobacion && s.estatus === "Cerrado" && comprobado && !validado) return true;
+  if (ajeno && permisos?.compensar_viaje && s.estatus === "Cerrado" && comprobado && validado) return true;
   if (s.user_id === userId) {
     if (s.estatus === "Abierto") return true;
     if (s.estatus === "Cerrado" && !comprobado) return true;

@@ -163,7 +163,15 @@ export function validarFechaFactura(xmlText: string, hoy: Date = new Date()): Re
   };
 }
 
-/** RFC de emisor y receptor y Total del CFDI (lo que pide la consulta de estado al SAT); null si no se puede leer. */
+// RFC de persona moral (3 letras) o física (4) + fecha + homoclave. Además de detectar un XML alterado, impide que el
+// valor cuele parámetros extra ("&tt=…") en la consulta al SAT.
+const FORMATO_RFC = /^[A-ZÑ&]{3,4}\d{6}[A-Z0-9]{3}$/;
+const FORMATO_TOTAL = /^\d{1,12}(\.\d{1,6})?$/;
+
+/**
+ * RFC de emisor y receptor y Total del CFDI; null si falta alguno o no tiene el formato del SAT. Es la ÚNICA fuente de
+ * estos datos: lo que valida el portal y lo que se consulta al SAT deben salir de aquí, nunca de buscar en el texto.
+ */
 export function extraerDatosCfdi(
   xmlText: string,
 ): { rfcEmisor: string; rfcReceptor: string; total: number } | null {
@@ -176,9 +184,9 @@ export function extraerDatosCfdi(
   const c = (doc.Comprobante ?? {}) as Nodo;
   const rfcEmisor = String(((c.Emisor ?? {}) as Nodo)["@_Rfc"] ?? "").trim().toUpperCase();
   const rfcReceptor = String(((c.Receptor ?? {}) as Nodo)["@_Rfc"] ?? "").trim().toUpperCase();
-  const total = Number(String(c["@_Total"] ?? "").replace(/,/g, ""));
-  if (!rfcEmisor || !rfcReceptor || !Number.isFinite(total)) return null;
-  return { rfcEmisor, rfcReceptor, total };
+  const total = String(c["@_Total"] ?? "").trim();
+  if (!FORMATO_RFC.test(rfcEmisor) || !FORMATO_RFC.test(rfcReceptor) || !FORMATO_TOTAL.test(total)) return null;
+  return { rfcEmisor, rfcReceptor, total: Number(total) };
 }
 
 // ───────── coincidencia de palabras ─────────

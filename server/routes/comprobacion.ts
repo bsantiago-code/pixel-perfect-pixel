@@ -11,8 +11,9 @@ import {
   validarContenidoFactura,
   validarFechaFactura,
 } from "../../src/lib/validar-factura.ts";
-import { me, requireAuth, requirePerm } from "../auth.ts";
+import { me, requireAuth, requirePerm, type Auth } from "../auth.ts";
 import { exec, newId, one, rows, tx } from "../db.ts";
+import { entregarArchivo, validarArchivoSubido } from "../archivos.ts";
 import { bad, forbidden, HttpError, notFound } from "../http.ts";
 import { comprobanteOut, depositoOut, facturaOut } from "../mappers.ts";
 import { scopeSolicitudes } from "../scope.ts";
@@ -20,7 +21,7 @@ import { avisarComprobacionLista, avisarDepositoSobrante, avisarResultadoValidac
 import { guardarDesglose } from "../services/contabilidad.ts";
 import { consultarEstadoCfdi } from "../services/sat.ts";
 import { exigirAlcance, exigirAlcancePorFolio } from "../services/solicitudes.ts";
-import { almacenActivo, almacenDeRef, AlmacenError, mimePorNombre, type Almacen } from "../storage/index.ts";
+import { almacenActivo, almacenDeRef, AlmacenError, type Almacen } from "../storage/index.ts";
 import { cargarListasProhibidas, loadConfig } from "./admin.ts";
 import { exigirNoCompensado } from "./compensaciones.ts";
 
@@ -46,6 +47,13 @@ async function quitarArchivos(refs: string[]) {
       }
     }),
   );
+}
+
+/** El gestor de vuelos solo trabaja con el concepto Avión: aplica a subir, reverificar y eliminar comprobantes. */
+function exigirConceptoDelRol(auth: Auth, conceptos: unknown[]) {
+  if (auth.role.nombre === "gestor_vuelos" && conceptos.some((c) => c !== "Avión")) {
+    throw forbidden("Solo puedes comprobar el concepto Avión.");
+  }
 }
 
 /** Folio y concepto donde ya está cargado un XML con ese UUID (o null si no se ha cargado). */
@@ -89,30 +97,24 @@ async function enviarArchivo(
   f: R,
 ) {
   let contenido: Buffer;
-  let mime: string;
   if (f.ruta) {
     try {
       contenido = (await almacenDeRef(String(f.ruta)).leer(String(f.ruta))).buffer;
     } catch (e) {
       throw aHttp(e);
     }
-    mime = mimePorNombre(String(f.archivo));
   } else if (f.contenido) {
     contenido = f.contenido as Buffer;
-    mime = String(f.mime);
   } else {
     throw notFound("El archivo no existe.");
   }
-  res.setHeader("Content-Type", mime);
-  res.setHeader("Content-Disposition", `inline; filename*=UTF-8''${encodeURIComponent(String(f.archivo))}`);
-  res.setHeader("X-Content-Type-Options", "nosniff");
-  res.send(contenido);
+  entregarArchivo(res, String(f.archivo), contenido);
 }
 
 // Archivo (XML/PDF/foto) para abrirlo desde el navegador. Siempre pasa por la autorización de la solicitud.
 comprobacionRouter.get("/facturas/:id/archivo", async (req, res) => {
   const f = await one<R>(
-    `SELECT f.solicitud_id, f.archivo, f.ruta, a.mime, a.contenido
+    `SELECT f.solicitud_id, f.archivo, f.ruta, a.contenido
        FROM facturas f LEFT JOIN factura_archivos a ON a.factura_id = f.id WHERE f.id = ?`,
     [req.params.id],
   );
@@ -140,9 +142,7 @@ comprobacionRouter.post(
     const sol = await exigirAlcancePorFolio(auth, String(reng.solicitud_id));
     if (sol.estatus !== "Cerrado") throw new HttpError(409, "Solo se comprueban solicitudes autorizadas.");
     await exigirNoCompensado(String(reng.solicitud_id));
-    if (auth.role.nombre === "gestor_vuelos" && reng.concepto !== "Avión") {
-      throw forbidden("Solo puedes comprobar el concepto Avión.");
-    }
+    exigirConceptoDelRol(auth, [reng.concepto]);
 
     const esVales = !conceptoRequierePar(String(reng.concepto));
     if (esVales ? !pdf : !xml || !pdf) {
@@ -153,10 +153,14 @@ comprobacionRouter.post(
       );
     }
 
+    if (esVales && xml) throw bad("Los vales se comprueban con un solo archivo (PDF, JPG o PNG), sin XML.");
     for (const f of [xml, pdf]) {
       if (!f) continue;
       const nombre = Buffer.from(f.originalname, "latin1").toString("utf8");
       f.originalname = nombre;
+      if (f === xml) validarArchivoSubido(f, ["xml"], "El archivo XML debe tener extensión .xml.");
+      else if (esVales) validarArchivoSubido(f, ["pdf", "jpg", "png"], "Los vales se comprueban con un PDF, JPG o PNG.");
+      else validarArchivoSubido(f, ["pdf"], "El PDF de la factura debe tener extensión .pdf.");
       const dup = await one("SELECT 1 FROM facturas WHERE solicitud_id = ? AND archivo = ?", [reng.solicitud_id, nombre]);
       if (dup) throw bad(`El archivo "${nombre}" ya fue cargado para esta solicitud.`);
     }
@@ -170,21 +174,27 @@ comprobacionRouter.post(
     let total = Math.floor(Math.random() * 800) + 200;
     if (!esVales && xml) {
       const text = xml.buffer.toString("utf8");
-      if (!text.includes("cfdi:Emisor") && !text.toLowerCase().includes("emisor")) {
-        throw bad("El XML no es un CFDI válido (falta el Emisor). No se guardó el comprobante.");
+      // Una sola lectura del XML: el RFC y el Total que valida el portal son los mismos que se consultan al SAT.
+      const datos = extraerDatosCfdi(text);
+      if (!datos) {
+        throw bad(
+          "El XML no es un CFDI válido (no se pudo leer el RFC del emisor, el RFC del receptor o el Total). No se guardó el comprobante.",
+        );
       }
-      const soc = await one<R>("SELECT rfc FROM sociedades WHERE nombre = ?", [sol.empresa]);
-      const rfcMatch = text.match(/Receptor[^>]*Rfc=["']([^"']+)["']/i);
       // Las casetas siempre se facturan a TRANSPORTES DE PERSONAL Y MERCANCIA (DCK150601XY1), sea cual sea la
       // sociedad de la solicitud; el resto de los conceptos van a la sociedad de la solicitud.
       if (reng.concepto === "Caseta") {
-        if (rfcMatch && String(rfcMatch[1]).toUpperCase() !== RFC_CASETAS) {
+        if (datos.rfcReceptor !== RFC_CASETAS) {
           throw bad(
             `Las casetas se facturan a TRANSPORTES DE PERSONAL Y MERCANCIA (${RFC_CASETAS}); el RFC del receptor del XML no coincide. No se guardó el comprobante.`,
           );
         }
-      } else if (rfcMatch && soc && String(rfcMatch[1]).toUpperCase() !== String(soc.rfc).toUpperCase()) {
-        throw bad(`El RFC del receptor del XML no coincide con la sociedad (${soc.rfc}). No se guardó el comprobante.`);
+      } else {
+        const soc = await one<R>("SELECT rfc FROM sociedades WHERE nombre = ?", [sol.empresa]);
+        if (!soc) throw new HttpError(409, `La sociedad "${sol.empresa}" no está en el catálogo; contacta al administrador.`);
+        if (datos.rfcReceptor !== String(soc.rfc).trim().toUpperCase()) {
+          throw bad(`El RFC del receptor del XML no coincide con la sociedad (${soc.rfc}). No se guardó el comprobante.`);
+        }
       }
       // Antigüedad: solo facturas emitidas en el mes en curso o en el anterior (hora de México).
       const fecha = validarFechaFactura(text);
@@ -207,16 +217,12 @@ comprobacionRouter.post(
       if (previo) throw new HttpError(409, mensajeDuplicado(uuid, previo));
       const v = validarContenidoFactura(text, await cargarListasProhibidas());
       if (!v.ok) throw bad(v.motivo);
-      const t = text.match(/\sTotal=["']([0-9][0-9.,]*)["']/i);
-      const leido = t ? parseFloat(t[1].replace(/,/g, "")) : NaN;
-      // Antes se inventaba un monto si faltaba el Total; ahora se rechaza (todo CFDI válido lo trae).
-      if (!(leido > 0)) throw bad("El XML no trae el Total de la factura. No se guardó el comprobante.");
-      total = leido;
+      if (!(datos.total > 0)) throw bad("El Total de la factura debe ser mayor a cero. No se guardó el comprobante.");
+      total = datos.total;
 
       // Vigencia ante el SAT (interruptor en Configuración). Si el SAT no responde queda 'Pendiente' y se acepta.
       const cfg = await loadConfig();
-      const datos = cfg.sat_validacion_activa === false ? null : extraerDatosCfdi(text);
-      if (datos) {
+      if (cfg.sat_validacion_activa !== false) {
         const sat = await consultarEstadoCfdi({ ...datos, uuid });
         satEstado = sat.estado;
         if (sat.estado === "Cancelado") {
@@ -251,7 +257,7 @@ comprobacionRouter.post(
               anio: String(sol.fecha).slice(0, 4),
               folio: String(sol.folio),
               nombre: f.originalname,
-              mime: f.mimetype || mimePorNombre(f.originalname),
+              mime: f.mimetype,
               buffer: f.buffer,
             }),
           );
@@ -309,7 +315,7 @@ comprobacionRouter.post(
         if (tipo === "XML" && desglose) await guardarDesglose(id, desglose, c);
         // Solo en modo BD el contenido va en factura_archivos; con almacén externo no se duplica.
         if (!refs.has(f)) {
-          await exec("INSERT INTO factura_archivos (factura_id, mime, contenido) VALUES (?, ?, ?)", [id, f.mimetype || "application/octet-stream", f.buffer], c);
+          await exec("INSERT INTO factura_archivos (factura_id, mime, contenido) VALUES (?, ?, ?)", [id, f.mimetype, f.buffer], c);
         }
       };
       // El trigger trg_facturas_ai suma monto_aplicado al renglón y recalcula su status.
@@ -344,7 +350,7 @@ comprobacionRouter.post(
 comprobacionRouter.post("/comprobacion/facturas/:key/verificar-sat", requirePerm("comprobar"), async (req, res) => {
   const auth = me(req);
   const items = await rows<R>(
-    `SELECT f.id, f.solicitud_id, f.tipo, f.uuid, f.ruta, f.sat_estado, a.contenido
+    `SELECT f.id, f.solicitud_id, f.concepto, f.tipo, f.uuid, f.ruta, f.sat_estado, a.contenido
        FROM facturas f LEFT JOIN factura_archivos a ON a.factura_id = f.id
       WHERE f.par_id = ? OR f.id = ?`,
     [req.params.key, req.params.key],
@@ -352,6 +358,7 @@ comprobacionRouter.post("/comprobacion/facturas/:key/verificar-sat", requirePerm
   if (!items.length) throw notFound("El comprobante no existe.");
   await exigirAlcancePorFolio(auth, String(items[0].solicitud_id));
   await exigirNoCompensado(String(items[0].solicitud_id));
+  exigirConceptoDelRol(auth, items.map((i) => i.concepto));
   const xml = items.find((i) => i.tipo === "XML");
   if (!xml) throw bad("Este comprobante no tiene XML que verificar.");
   if (xml.sat_estado !== "Pendiente") throw new HttpError(409, "Este comprobante no está pendiente de verificación con el SAT.");
@@ -383,10 +390,11 @@ comprobacionRouter.post("/comprobacion/facturas/:key/verificar-sat", requirePerm
 // ───────── eliminar comprobante completo (par o archivo suelto); el trigger revierte el monto ─────────
 comprobacionRouter.delete("/comprobacion/facturas/:key", requirePerm("comprobar"), async (req, res) => {
   const auth = me(req);
-  const items = await rows<R>("SELECT id, solicitud_id, ruta FROM facturas WHERE par_id = ? OR id = ?", [req.params.key, req.params.key]);
+  const items = await rows<R>("SELECT id, solicitud_id, concepto, ruta FROM facturas WHERE par_id = ? OR id = ?", [req.params.key, req.params.key]);
   if (!items.length) throw notFound("El comprobante no existe.");
   await exigirAlcancePorFolio(auth, String(items[0].solicitud_id));
   await exigirNoCompensado(String(items[0].solicitud_id));
+  exigirConceptoDelRol(auth, items.map((i) => i.concepto));
   await tx((c) => exec("DELETE FROM facturas WHERE par_id = ? OR id = ?", [req.params.key, req.params.key], c), auth.user.id);
   // Ya sin la fila en BD: los archivos físicos van a la papelera (mejor esfuerzo; un fallo no rompe la baja).
   await quitarArchivos(items.map((i) => i.ruta).filter((r): r is string => typeof r === "string" && r !== ""));
@@ -396,8 +404,6 @@ comprobacionRouter.delete("/comprobacion/facturas/:key", requirePerm("comprobar"
 // ───────── depósito sobrante (ficha de depósito) ─────────
 // El usuario reintegra lo que no gastó y sube la ficha bancaria con su monto. Por ahora no hay acción a SAP: el
 // monto suma al viático comprobado del folio (tabla aparte, no se aplica a ningún concepto). Tope = lo pendiente.
-const EXT_DEPOSITO = /\.(pdf|jpe?g|png)$/i;
-
 const redondear2 = (n: number) => Math.round(n * 100) / 100;
 
 /** ¿El folio está 100 % comprobado? (renglones + depósitos sobrantes; mismo criterio que avanceComprobacion). */
@@ -457,7 +463,7 @@ comprobacionRouter.post(
     const f = req.file;
     if (!f) throw bad("Sube la ficha de depósito (PDF, JPG o PNG).");
     f.originalname = Buffer.from(f.originalname, "latin1").toString("utf8");
-    if (!EXT_DEPOSITO.test(f.originalname)) throw bad("La ficha de depósito debe ser un PDF, JPG o PNG.");
+    validarArchivoSubido(f, ["pdf", "jpg", "png"], "La ficha de depósito debe ser un PDF, JPG o PNG.");
     const dup = await one(
       `SELECT 1 FROM depositos_sobrante WHERE solicitud_id = ? AND archivo = ?
        UNION SELECT 1 FROM facturas WHERE solicitud_id = ? AND archivo = ?`,
@@ -480,7 +486,7 @@ comprobacionRouter.post(
           anio: String(sol.fecha).slice(0, 4),
           folio: String(sol.folio),
           nombre: f.originalname,
-          mime: f.mimetype || mimePorNombre(f.originalname),
+          mime: f.mimetype,
           buffer: f.buffer,
         });
       } catch (e) {
@@ -522,7 +528,7 @@ comprobacionRouter.post(
         if (!ref) {
           await exec(
             "INSERT INTO deposito_archivos (deposito_id, mime, contenido) VALUES (?, ?, ?)",
-            [id, f.mimetype || mimePorNombre(f.originalname), f.buffer],
+            [id, f.mimetype, f.buffer],
             c,
           );
         }
@@ -548,7 +554,7 @@ comprobacionRouter.post(
 
 comprobacionRouter.get("/comprobacion/depositos/:id/archivo", async (req, res) => {
   const d = await one<R>(
-    `SELECT d.solicitud_id, d.archivo, d.ruta, a.mime, a.contenido
+    `SELECT d.solicitud_id, d.archivo, d.ruta, a.contenido
        FROM depositos_sobrante d LEFT JOIN deposito_archivos a ON a.deposito_id = d.id WHERE d.id = ?`,
     [req.params.id],
   );
@@ -559,6 +565,7 @@ comprobacionRouter.get("/comprobacion/depositos/:id/archivo", async (req, res) =
 
 comprobacionRouter.delete("/comprobacion/depositos/:id", requirePerm("comprobar"), async (req, res) => {
   const auth = me(req);
+  if (auth.role.nombre === "gestor_vuelos") throw forbidden("El gestor de vuelos no elimina depósitos sobrantes.");
   const d = await one<R>("SELECT id, solicitud_id, monto, archivo, ruta FROM depositos_sobrante WHERE id = ?", [req.params.id]);
   if (!d) throw notFound("El depósito no existe.");
   const sol = await exigirAlcancePorFolio(auth, String(d.solicitud_id));
@@ -583,7 +590,8 @@ comprobacionRouter.patch("/comprobacion/renglones/:folio/:concepto/validacion", 
     req.params.concepto,
   ]);
   if (!r) throw notFound("El renglón no existe.");
-  await exigirAlcancePorFolio(auth, String(r.solicitud_id));
+  const sol = await exigirAlcancePorFolio(auth, String(r.solicitud_id));
+  if (sol.user_id === auth.user.id) throw forbidden("No puedes validar la comprobación de tu propio viaje.");
   await exigirNoCompensado(String(r.solicitud_id));
 
   const sets: string[] = [];

@@ -57,7 +57,12 @@ export async function consultarEstadoCfdi(datos: {
     if (/^vigente$/i.test(estado)) return { estado: "Vigente", ...detalle };
     if (/^cancelado$/i.test(estado)) return { estado: "Cancelado", ...detalle };
     if (/no encontrado/i.test(estado)) return { estado: "No Encontrado", ...detalle };
-    return { estado: "Pendiente" }; // respuesta que no se entiende (p. ej. "N - 601 expresión impresa inválida")
+    // Códigos de rechazo del SAT: 601 = expresión impresa inválida, 602 = comprobante no encontrado. Hoy el SAT los
+    // acompaña de Estado "No Encontrado" (comprobado en dic-2026); se revisan por si algún día llega sin Estado.
+    const codigo = String(res.CodigoEstatus ?? "").trim();
+    if (/^N\s*-\s*60[12]\b/i.test(codigo)) return { estado: "No Encontrado", ...detalle };
+    console.error("Respuesta del SAT que no se reconoce:", { estado, codigo });
+    return { estado: "Pendiente" };
   } catch (e) {
     console.error("Consulta al SAT sin respuesta:", e instanceof Error ? e.message : e);
     return { estado: "Pendiente" };

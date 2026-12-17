@@ -3,7 +3,7 @@ import { z } from "zod";
 
 import { me, requireAuth, requirePerm } from "../auth.ts";
 import { exec, newId, one, rows, tx, type Db } from "../db.ts";
-import { bad, HttpError } from "../http.ts";
+import { bad, forbidden, HttpError } from "../http.ts";
 import { iso } from "../mappers.ts";
 import { scopeSolicitudes } from "../scope.ts";
 import { construirAsiento, contabilizacionActiva, modoSap } from "../services/contabilidad.ts";
@@ -240,10 +240,25 @@ compensacionesRouter.post(
       .parse(req.body);
     const solicitudId = String(req.params.id);
     const sol = await exigirAlcance(auth, solicitudId);
+    if (sol.user_id === auth.user.id) throw forbidden("No puedes compensar tu propio viaje.");
     const folio = String(sol.folio); // compensaciones, contabilizaciones y demás tablas hijas guardan el folio
     if (sol.estatus !== "Cerrado") throw new HttpError(409, "Solo se compensan viajes autorizados.");
 
     const cfg = await loadConfig();
+    // Una factura sin confirmar por el SAT no puede llegar al cierre del viaje (con o sin SAP). Si la validación ante
+    // el SAT está apagada en Configuración, no se exige.
+    if (cfg.sat_validacion_activa !== false) {
+      const sat = await one<R>(
+        "SELECT COUNT(*) AS n FROM facturas WHERE solicitud_id = ? AND tipo = 'XML' AND sat_estado = 'Pendiente'",
+        [folio],
+      );
+      if (n(sat?.n) > 0) {
+        throw new HttpError(
+          409,
+          `El viaje tiene ${n(sat?.n)} factura(s) con "SAT pendiente". Quien comprobó el viaje debe verificarlas en Comprobación (botón "Verificar con SAT") antes de compensar.`,
+        );
+      }
+    }
     if (!contabilizacionActiva(cfg)) {
       const out = await tx(
         (c) => registrarCompensacion(c, { solicitudId, folio: sol.folio, userId: auth.user.id, body }),

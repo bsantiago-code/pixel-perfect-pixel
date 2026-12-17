@@ -340,6 +340,12 @@ function Comprobacion() {
       : { texto: soloValidador ? "Por validar" : "Comprobado", bg: "#D8F3DC", fg: "#2D6A4F" };
   const duenoDe = (s: Solicitud) => users.find((u) => u.id === s.user_id)?.nombre ?? "—";
   const nombreDe = (id?: string) => users.find((u) => u.id === id)?.nombre ?? "Compras";
+  // Nadie valida ni compensa su propio viaje (el servidor también lo impide).
+  const esPropio = sel.user_id === user?.id;
+  const puedeValidar = validador && !esPropio;
+  // El gestor de vuelos solo quita o reverifica comprobantes de Avión.
+  const puedeEditarGrupo = (g: Factura[]) =>
+    puedeComprobar && !compensado && (!soloAvion || g.every((f) => f.concepto === "Avión"));
   // Un renglón solo se puede validar cuando ya está comprobado por completo.
   const validable = (r: ComprobanteGasto) =>
     !compensado && r.monto_solicitado > 0 && r.status_renglon === "comprobado";
@@ -347,7 +353,7 @@ function Comprobacion() {
   // Qué pasa con el saldo a favor: lo decide Finanzas/Compras (permiso compensar_viaje) al compensar el viaje,
   // que solo se habilita con el folio comprobado al 100 % y validado por Compras.
   const puedeDecidirSaldo =
-    !compensado && hasPerm("compensar_viaje") && comprobado && validacion.completa;
+    !compensado && !esPropio && hasPerm("compensar_viaje") && comprobado && validacion.completa;
   const estadoSaldo = () => {
     if (compensacion) {
       const texto =
@@ -382,7 +388,7 @@ function Comprobacion() {
   };
 
   const celdaValidado = (r: ComprobanteGasto) => {
-    if (validador && validable(r)) {
+    if (puedeValidar && validable(r)) {
       return (
         <label className="inline-flex cursor-pointer items-center p-1.5" title="Marcar como validado">
           <input
@@ -409,7 +415,7 @@ function Comprobacion() {
   };
 
   const celdaNota = (r: ComprobanteGasto) => {
-    if (validador && validable(r)) {
+    if (puedeValidar && validable(r)) {
       return (
         <input
           // key con la nota guardada: el campo se refresca si cambia desde otro lado
@@ -512,7 +518,7 @@ function Comprobacion() {
       {compensacion && (
         <ResumenCompensado c={compensacion} quien={nombreDe(compensacion.compensado_por)} />
       )}
-      {!compensado && hasPerm("compensar_viaje") && comprobado && validacion.completa && (
+      {!compensado && !esPropio && hasPerm("compensar_viaje") && comprobado && validacion.completa && (
         <div
           className="flex flex-wrap items-center justify-between gap-2 rounded-md border p-3 text-xs"
           style={{ background: "#EEF2FF", borderColor: "#6366F1", color: "#3730A3" }}
@@ -759,7 +765,7 @@ function Comprobacion() {
                   <span className="text-xs text-muted-foreground">
                     {f.fecha} · <b className="text-foreground">{fmtMoney(f.total)}</b>
                   </span>
-                  {puedeComprobar && !compensado && satPendiente(g) && (
+                  {puedeEditarGrupo(g) && satPendiente(g) && (
                     <button
                       title="Verificar con SAT"
                       aria-label="Verificar con SAT"
@@ -770,7 +776,7 @@ function Comprobacion() {
                       <RefreshCw size={16} />
                     </button>
                   )}
-                  {puedeComprobar && !compensado && (
+                  {puedeEditarGrupo(g) && (
                     <button title="Eliminar" aria-label="Eliminar comprobante" className="rounded p-2 hover:bg-secondary" onClick={() => removeGrupo(g)}>
                       <Trash2 size={16} />
                     </button>
@@ -845,7 +851,7 @@ function Comprobacion() {
                             </div>
                           ))}
                         </div>
-                        {puedeComprobar && !compensado && satPendiente(g) && (
+                        {puedeEditarGrupo(g) && satPendiente(g) && (
                           <button
                             title="Verificar con SAT"
                             aria-label="Verificar con SAT"
@@ -856,7 +862,7 @@ function Comprobacion() {
                             <RefreshCw size={14} />
                           </button>
                         )}
-                        {puedeComprobar && !compensado && (
+                        {puedeEditarGrupo(g) && (
                           <button
                             title="Eliminar"
                             aria-label="Eliminar comprobante"

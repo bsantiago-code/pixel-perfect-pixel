@@ -844,7 +844,7 @@ function Configuracion() {
                 />
                 {draft.smtp_password_configurada && (
                   <p className="mt-1 text-[11px] text-muted-foreground">
-                    Ya hay una contraseña guardada (cifrada). Déjalo vacío para conservarla o escribe una nueva.
+                    Ya hay una contraseña guardada (cifrada). Déjalo vacío para conservarla o escribe una nueva. Si cambias el servidor, el puerto, el cifrado o el usuario, vuelve a capturarla.
                   </p>
                 )}
               </div>

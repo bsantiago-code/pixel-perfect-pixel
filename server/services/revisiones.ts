@@ -83,7 +83,8 @@ export async function crearRevisionesMontoManual(
 
   for (const d of destinos) {
     for (const h of d.hoteles) {
-      if (!h.manual || !(Number(h.monto) > 0)) continue;
+      // No se confía en `h.manual`: la revisión depende solo de la tarifa del catálogo (más abajo).
+      if (!(Number(h.monto) > 0)) continue;
       const cat = hoteles.find((x) => x.id === h.hotel_id);
       const tipo: TipoHabitacion = h.tipo_habitacion === "doble" ? "doble" : "sencilla";
       const tarifa = tarifaHotel(

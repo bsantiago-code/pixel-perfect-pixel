@@ -115,13 +115,48 @@ export function errorRedSap(e: unknown): string {
   return "No se pudo comunicar con SAP.";
 }
 
+const HOSTS_LOCALES = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+/**
+ * Las credenciales de SAP solo se mandan a servidores de la lista `SAP_HOSTS_PERMITIDOS` del .env (hosts separados por
+ * coma, `host` o `host:puerto`) y por https; así quien edite la URL en Configuración no puede desviarlas a otro servidor.
+ * Sin lista no se permite ninguno. Para pruebas, `http:` solo se acepta en localhost/127.0.0.1 si también están listados.
+ * Devuelve el motivo en español, o null si el destino es válido.
+ */
+export function validarDestinoSap(url: string): string | null {
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return "La URL de SAP no es válida.";
+  }
+  const permitidos = (process.env.SAP_HOSTS_PERMITIDOS ?? "")
+    .split(",")
+    .map((h) => h.trim().toLowerCase())
+    .filter(Boolean);
+  if (!permitidos.length) {
+    return "No hay servidores de SAP permitidos: define SAP_HOSTS_PERMITIDOS en el .env del servidor.";
+  }
+  const local = HOSTS_LOCALES.has(u.hostname.toLowerCase());
+  if (u.protocol !== "https:" && !(u.protocol === "http:" && local)) return "La URL de SAP debe usar https://.";
+  if (u.username || u.password) return "La URL de SAP no debe incluir usuario ni contraseña.";
+  const host = u.hostname.toLowerCase();
+  if (!permitidos.includes(host) && !permitidos.includes(u.host.toLowerCase())) {
+    return `El servidor ${u.host} no está en la lista de servidores de SAP permitidos (SAP_HOSTS_PERMITIDOS).`;
+  }
+  return null;
+}
+
 /** GET de token CSRF al endpoint (OData). Nunca lanza: devuelve el motivo en español. */
 export async function obtenerToken(url: string): Promise<ResultadoToken> {
   const cred = credencialesSap();
   if (!cred) return { ok: false, error: "Faltan SAP_USUARIO y SAP_PASSWORD en el .env del servidor." };
+  const rechazo = validarDestinoSap(url);
+  if (rechazo) return { ok: false, error: rechazo };
   try {
     const resp = await fetch(url, {
       method: "GET",
+      redirect: "error", // nunca seguir una redirección con las credenciales
       headers: {
         Authorization: `Basic ${Buffer.from(`${cred.usuario}:${cred.password}`).toString("base64")}`,
         "X-CSRF-Token": "Fetch",

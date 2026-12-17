@@ -13,9 +13,10 @@ import {
   CLAVES_CONFIG_SAP_ENDPOINTS,
   normalizarBaseSap,
   normalizarEndpointSap,
+  urlEndpoint,
 } from "../../src/lib/sap-endpoints.ts";
 import { ejecutarTesoreria } from "../services/alertas.ts";
-import { credencialesSap, probarServiciosSap } from "../services/sap.ts";
+import { credencialesSap, probarServiciosSap, validarDestinoSap } from "../services/sap.ts";
 import { bad, forbidden, HttpError, notFound } from "../http.ts";
 import { esAlcanceEquipo, scopeUsuariosEquipo } from "../scope.ts";
 import { cifrarSecreto } from "../secretos.ts";
@@ -83,8 +84,17 @@ async function configPublica(): Promise<Record<string, unknown>> {
   return cfg;
 }
 
-adminRouter.get("/config", async (_req, res) => {
-  res.json(await configPublica());
+// Parámetros que usan las pantallas de cualquier rol (solicitar, estatus, dashboard). El resto de la configuración
+// (SMTP, SAP, alertas…) solo se entrega a quien tiene `configurar_montos`.
+const CONFIG_PARA_TODOS = ["monto_comida_diario", "umbral_finanzas", "dias_comprobacion_atrasada"] as const;
+
+adminRouter.get("/config", async (req, res) => {
+  if (me(req).role.permisos.configurar_montos) {
+    res.json(await configPublica());
+    return;
+  }
+  const cfg = await loadConfig();
+  res.json(Object.fromEntries(CONFIG_PARA_TODOS.filter((k) => k in cfg).map((k) => [k, cfg[k]])));
 });
 
 // Palabras prohibidas en facturas (alcohol, tabaco, higiene). Si la clave aún no existe en la BD se usan las de código.
@@ -111,6 +121,41 @@ function normalizarSapEndpoint(k: (typeof CLAVES_CONFIG_SAP_ENDPOINTS)[number], 
   if (!r.ok) throw bad(r.error);
   return r.valor;
 }
+/** Las credenciales de SAP solo pueden ir a servidores de SAP_HOSTS_PERMITIDOS (https): se valida al guardar. */
+function validarDestinosSap(body: Record<string, unknown>, antes: Record<string, unknown>) {
+  const baseNueva = "sap_url_base" in body ? normalizarSapEndpoint("sap_url_base", body.sap_url_base) : undefined;
+  const base = baseNueva ?? antes.sap_url_base;
+  if (baseNueva !== undefined) {
+    const m = validarDestinoSap(baseNueva);
+    if (m) throw bad(m);
+  }
+  for (const k of CLAVES_CONFIG_SAP_ENDPOINTS) {
+    if (k === "sap_url_base" || !(k in body)) continue;
+    const url = urlEndpoint(base, normalizarSapEndpoint(k, body[k]));
+    const m = url ? validarDestinoSap(url) : null;
+    if (m) throw bad(m);
+  }
+}
+
+const cambioDestinoSmtp = (a: Record<string, unknown>, b: Record<string, unknown>) =>
+  String(a.servidor ?? "").trim().toLowerCase() !== String(b.servidor ?? "").trim().toLowerCase() ||
+  String(a.usuario ?? "").trim().toLowerCase() !== String(b.usuario ?? "").trim().toLowerCase() ||
+  (Number(a.puerto) || 587) !== (Number(b.puerto) || 587) ||
+  (String(a.cifrado ?? "").trim().toLowerCase() || "tls") !== (String(b.cifrado ?? "").trim().toLowerCase() || "tls");
+
+/** Si hay contraseña SMTP guardada y cambia a dónde se manda (servidor, puerto, cifrado o usuario), hay que capturarla de nuevo. */
+function exigirPasswordSiCambiaDestino(
+  guardada: boolean,
+  antes: Record<string, unknown>,
+  nuevo: Record<string, unknown>,
+  passwordNueva: unknown,
+) {
+  if (!guardada || (typeof passwordNueva === "string" && passwordNueva !== "")) return;
+  if (cambioDestinoSmtp(antes, nuevo)) {
+    throw bad("Captura de nuevo la contraseña SMTP: cambiaste el servidor, el puerto, el cifrado o el usuario.");
+  }
+}
+
 const esClaveSapEndpoint = (k: string): k is (typeof CLAVES_CONFIG_SAP_ENDPOINTS)[number] =>
   (CLAVES_CONFIG_SAP_ENDPOINTS as readonly string[]).includes(k);
 
@@ -177,6 +222,20 @@ adminRouter.put("/config", requirePerm("configurar_montos"), async (req, res) =>
   const body = z.record(z.string(), z.unknown()).parse(req.body);
   const auth = me(req);
   const antes = await loadConfig();
+  const guardada = typeof antes.smtp_password === "string" && antes.smtp_password !== "";
+  const dest = (k: string, previo: unknown) => (k in body ? body[k] : previo);
+  exigirPasswordSiCambiaDestino(
+    guardada,
+    { servidor: antes.smtp_servidor, usuario: antes.smtp_usuario, puerto: antes.smtp_puerto, cifrado: antes.smtp_cifrado },
+    {
+      servidor: dest("smtp_servidor", antes.smtp_servidor),
+      usuario: dest("smtp_usuario", antes.smtp_usuario),
+      puerto: dest("smtp_puerto", antes.smtp_puerto),
+      cifrado: dest("smtp_cifrado", antes.smtp_cifrado),
+    },
+    body.smtp_password,
+  );
+  validarDestinosSap(body, antes);
   await tx(async (c) => {
     for (const [k, v] of Object.entries(body)) {
       if (!CONFIG_KEYS.has(k)) continue;
@@ -328,6 +387,8 @@ adminRouter.post("/config/probar-correo", requirePerm("configurar_montos"), asyn
     cifrado: b.smtp_cifrado || g.cifrado,
     remitente: limpiarNombre(b.smtp_remitente ?? g.remitente),
   };
+  // La contraseña guardada solo se usa contra el servidor/usuario guardados; si el formulario los cambia, hay que mandar la nueva.
+  exigirPasswordSiCambiaDestino(!!g.password, g, cfg, b.smtp_password);
   const para = b.para ?? me(req).user.correo;
   try {
     const r = await enviarCorreo(
@@ -461,15 +522,23 @@ adminRouter.get("/usuarios", async (req, res) => {
   // Admin/Finanzas/Compras/Gestor (ver_todo) y quien gestiona usuarios ven el directorio completo. El Jefe
   // Inmediato solo a su equipo (ver scopeUsuariosEquipo); a los demás que aparecen en sus folios
   // (autorizadores, Compras) se les entrega solo el nombre, sin correo ni RFC.
-  if (esAlcanceEquipo(auth) && !auth.role.permisos.gestionar_usuarios) {
+  const { permisos } = auth.role;
+  if (permisos.ver_todo || permisos.gestionar_usuarios) {
+    const list = await rows<R>(`SELECT ${COLS} FROM usuarios ORDER BY nombre`);
+    res.json(list.map(toAuthUser));
+    return;
+  }
+  if (esAlcanceEquipo(auth)) {
     const sc = scopeUsuariosEquipo(auth);
     const list = await rows<R>(`SELECT ${COLS} FROM usuarios u WHERE ${sc.sql} ORDER BY u.nombre`, sc.params);
     const equipo = (u: R) => u.id === auth.user.id || u.jefe_id === auth.user.id || u.id === auth.user.jefe_id;
     res.json(list.map((u) => toAuthUser(equipo(u) ? u : { ...u, correo: "", rfc: "", jefe_id: null })));
     return;
   }
+  // Resto de roles (p. ej. usuario): solo nombres para poder mostrar autorizadores, etc.; datos de contacto
+  // únicamente del propio registro.
   const list = await rows<R>(`SELECT ${COLS} FROM usuarios ORDER BY nombre`);
-  res.json(list.map(toAuthUser));
+  res.json(list.map((u) => toAuthUser(u.id === auth.user.id ? u : { ...u, correo: "", rfc: "", jefe_id: null })));
 });
 
 const userSchema = z.object({

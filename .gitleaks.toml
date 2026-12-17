@@ -1,0 +1,24 @@
+# Configuración de gitleaks para este repositorio (ver docs/seguridad-secretos.md).
+title = "Portal de Viáticos CKL"
+
+[extend]
+useDefault = true
+
+# Variables secretas en archivos .env: detecta que alguien suba un .env con valores reales.
+# (.env.example trae las claves vacías y no coincide.)
+[[rules]]
+id = "env-secreto"
+description = "Variable secreta con valor en un archivo .env"
+regex = '''(?im)^[ \t]*(DB_PASSWORD|APP_SECRET|SAP_PASSWORD|AWS_SECRET_ACCESS_KEY|AWS_ACCESS_KEY_ID|SMTP_PASSWORD|SAP_TOKEN)[ \t]*=[ \t]*\S{4,}'''
+keywords = ["db_password", "app_secret", "sap_password", "aws_secret", "aws_access", "smtp_password", "sap_token"]
+
+[allowlist]
+description = "Dependencias y salidas de compilación (no son código del proyecto)"
+paths = [
+  '''node_modules/''',
+  '''\.output/''',
+  '''\.tanstack/''',
+  '''\.nitro/''',
+  '''package-lock\.json$''',
+  '''vendor/''',
+]

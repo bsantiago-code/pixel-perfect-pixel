@@ -83,7 +83,7 @@ Reglas de UI ya decididas:
 - **Sesión única por usuario**: iniciar sesión en otra pestaña/dispositivo cierra la anterior (token en la tabla `sesiones`).
 - **Recarga (F5) / URL directa**: la sesión se lee en un `useEffect` (no en el inicializador de `useState`: leerla síncronamente rompe la hidratación SSR). `AuthProvider` expone `cargando` (true hasta leerla) y `PortalLayout` no redirige a `/login` mientras `cargando`. No cambies esto a inicialización lazy.
 
-Usuarios demo (todos `@cklass.com`; contraseña visible en la pantalla de login):
+Usuarios demo (todos `@cklass.com`; la pantalla de login las muestra solo en desarrollo o en un build con `VITE_MOSTRAR_DEMO=true`, nunca en producción):
 
 | Correo | Rol | Sociedad | Contraseña |
 |---|---|---|---|
